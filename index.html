@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07110e">
+  <meta name="description" content="Aplikasi lokal untuk menyiapkan antrean resurvey Google Form dan mencocokkan foto customer.">
+  <title>Auto Survey</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script defer src="https://unpkg.com/filing/dist/umd/filing.min.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 48 48"><path d="M17 9h-3a4 4 0 0 0-4 4v25a4 4 0 0 0 4 4h20a4 4 0 0 0 4-4V13a4 4 0 0 0-4-4h-3"/><path d="M18 7h12v7H18zM17 27l5 5 10-11"/></svg>
+      </div>
+      <div class="brand-copy">
+        <h1>AUTO SURVEY</h1>
+        <p>Resurvey GForm <span>•</span> Windows & Android</p>
+      </div>
+      <button id="installBtn" class="install-btn hidden" type="button">Pasang aplikasi</button>
+    </header>
+
+    <section class="panel import-panel">
+      <div class="section-heading">
+        <div>
+          <h2>Mulai dari file</h2>
+          <p>Data diproses di perangkat ini.</p>
+        </div>
+        <span class="local-pill"><i></i> Lokal</span>
+      </div>
+      <div class="import-grid">
+        <label class="file-card" for="excelInput">
+          <span class="file-icon excel-icon">▦</span>
+          <span class="file-copy"><strong>Pilih Excel</strong><small id="excelName">Template resurvey .xlsx</small></span>
+          <span class="folder-icon">↥</span>
+          <input id="excelInput" type="file" accept=".xlsx,.xls" hidden>
+        </label>
+        <label class="file-card" for="archiveInput">
+          <span class="file-icon archive-icon">▤</span>
+          <span class="file-copy"><strong>Pilih foto</strong><small id="archiveName">Arsip .rar, .zip, atau .7z</small></span>
+          <span class="folder-icon">↥</span>
+          <input id="archiveInput" type="file" accept=".rar,.zip,.7z,.tar,.gz" hidden>
+        </label>
+      </div>
+      <p id="importMessage" class="message" role="status">Pilih file Excel dan arsip foto untuk menyiapkan antrean.</p>
+    </section>
+
+    <section class="stats-grid" aria-label="Ringkasan">
+      <div class="stat-card"><strong id="customerCount">0</strong><span>Customer</span></div>
+      <div class="stat-card"><strong id="photoCount">0</strong><span>Foto</span></div>
+      <div class="stat-card"><strong id="sentCount">0</strong><span>Terkirim</span></div>
+    </section>
+
+    <section class="panel progress-panel">
+      <div class="progress-top"><span>Progres resurvey</span><strong id="progressText">0%</strong></div>
+      <div class="progress-track"><div id="progressBar" class="progress-fill"></div></div>
+      <div class="progress-bottom"><span id="remainingText">Belum ada customer</span><button id="exportBtn" class="text-btn" type="button" disabled>Ekspor rekap</button></div>
+    </section>
+
+    <section class="panel current-panel">
+      <div class="section-heading current-heading">
+        <div>
+          <h2>Customer berikutnya</h2>
+          <p id="queueHint">Impor file untuk melihat customer.</p>
+        </div>
+        <span id="statusBadge" class="status-badge pending">MENUNGGU</span>
+      </div>
+      <div id="emptyState" class="empty-state">
+        <div class="empty-symbol">＋</div>
+        <strong>Belum ada antrean</strong>
+        <span>Masukkan Excel dan arsip foto terlebih dahulu.</span>
+      </div>
+      <div id="customerDetail" class="customer-detail hidden">
+        <div class="customer-title">
+          <div>
+            <span class="eyebrow">KODE CUSTOMER</span>
+            <h3 id="currentCode">—</h3>
+            <p id="currentName">—</p>
+          </div>
+          <button id="copyCodeBtn" class="icon-btn" type="button" title="Salin kode" aria-label="Salin kode">▢</button>
+        </div>
+        <div id="photoNotice" class="photo-notice hidden"></div>
+        <div class="photo-grid">
+          <div class="photo-slot">
+            <div class="photo-preview" id="outerPreview"><span>Foto luar</span></div>
+            <div class="photo-meta"><strong>Foto luar</strong><small id="outerFileName">Belum ditemukan</small></div>
+            <button id="downloadOuterBtn" class="download-btn" type="button" disabled>Unduh foto luar</button>
+          </div>
+          <div class="photo-slot">
+            <div class="photo-preview" id="innerPreview"><span>Foto dalam</span></div>
+            <div class="photo-meta"><strong>Foto dalam</strong><small id="innerFileName">Belum ditemukan</small></div>
+            <button id="downloadInnerBtn" class="download-btn" type="button" disabled>Unduh foto dalam</button>
+          </div>
+        </div>
+        <div id="extraPhotoRow" class="extra-row hidden"></div>
+        <div class="action-stack">
+          <button id="openFormBtn" class="primary-btn" type="button" disabled><span>↗</span> BUKA GOOGLE FORM</button>
+          <button id="markSentBtn" class="success-btn" type="button" disabled><span>✓</span> TANDAI SUDAH SUBMIT</button>
+          <div class="secondary-actions">
+            <button id="needsReviewBtn" class="secondary-btn" type="button" disabled>Perlu dicek</button>
+            <button id="nextBtn" class="secondary-btn" type="button" disabled>Customer berikutnya →</button>
+          </div>
+        </div>
+        <p class="helper-note">Unduh kedua foto, buka GForm, lampirkan foto pada kolom yang sesuai, lalu submit. Setelah Google menampilkan konfirmasi terkirim, kembali ke sini dan tandai selesai.</p>
+      </div>
+    </section>
+
+    <section class="panel list-panel">
+      <div class="section-heading list-heading">
+        <div><h2>Daftar customer</h2><p id="listCount">0 data</p></div>
+        <button id="clearBtn" class="text-btn danger-text" type="button" disabled>Hapus data</button>
+      </div>
+      <div class="search-wrap"><span>⌕</span><input id="searchInput" type="search" placeholder="Cari kode atau nama customer…" autocomplete="off"></div>
+      <div id="customerList" class="customer-list"><div class="list-empty">Daftar akan muncul setelah Excel diimpor.</div></div>
+    </section>
+
+    <footer class="footer-note">AUTO SURVEY · File dan status tersimpan di browser perangkat ini.</footer>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
