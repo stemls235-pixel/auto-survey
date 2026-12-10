@@ -1,22 +1,23 @@
-/* AUTO SURVEY — RAR/ZIP loader with CDN + WebAssembly fallback.
-   Archive bytes stay in the browser; no file is uploaded to a server. */
+/* AUTO SURVEY — RAR/ZIP loader.
+   Uses the official browser bundle filename from Filing's browser CDN example.
+   Selected archive contents are processed locally in this browser. */
 (() => {
   'use strict';
 
   const SOURCES = [
     {
-      name: 'jsDelivr',
-      script: 'https://cdn.jsdelivr.net/npm/filing@0.1.2/dist/umd/filing.min.js',
-      wasm: 'https://cdn.jsdelivr.net/npm/filing@0.1.2/dist/esm/wasm/archive.wasm'
-    },
-    {
       name: 'Unpkg',
-      script: 'https://unpkg.com/filing@0.1.2/dist/umd/filing.min.js',
+      script: 'https://unpkg.com/filing@0.1.2/dist/umd/filing.browser.min.js',
       wasm: 'https://unpkg.com/filing@0.1.2/dist/esm/wasm/archive.wasm'
     },
     {
+      name: 'jsDelivr',
+      script: 'https://cdn.jsdelivr.net/npm/filing@0.1.2/dist/umd/filing.browser.min.js',
+      wasm: 'https://cdn.jsdelivr.net/npm/filing@0.1.2/dist/esm/wasm/archive.wasm'
+    },
+    {
       name: 'jsDelivr Fastly',
-      script: 'https://fastly.jsdelivr.net/npm/filing@0.1.2/dist/umd/filing.min.js',
+      script: 'https://fastly.jsdelivr.net/npm/filing@0.1.2/dist/umd/filing.browser.min.js',
       wasm: 'https://fastly.jsdelivr.net/npm/filing@0.1.2/dist/esm/wasm/archive.wasm'
     }
   ];
@@ -25,19 +26,18 @@
   let nativeApi = null;
   const scriptLoads = new Map();
 
-  function loadLibraryScript(url) {
+  function loadLibraryScript(source) {
     if (nativeApi) return Promise.resolve(nativeApi);
-    if (scriptLoads.has(url)) return scriptLoads.get(url);
+    if (scriptLoads.has(source.script)) return scriptLoads.get(source.script);
 
     const promise = new Promise((resolve, reject) => {
       const script = document.createElement('script');
-      let finished = false;
-
-      const timer = setTimeout(() => finish(new Error('CDN tidak merespons dalam 25 detik.')), 25000);
+      let settled = false;
+      const timer = setTimeout(() => finish(new Error('Waktu tunggu CDN habis.')), 25000);
 
       function finish(error) {
-        if (finished) return;
-        finished = true;
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         script.onload = null;
         script.onerror = null;
@@ -48,34 +48,33 @@
           return;
         }
 
-        const loadedApi = window.filing;
-        if (loadedApi && typeof loadedApi.FilingBrowser === 'function' &&
-            loadedApi.FilingBrowser !== FallbackFilingBrowser) {
-          nativeApi = { FilingBrowser: loadedApi.FilingBrowser };
+        const api = window.filing;
+        if (api && typeof api.FilingBrowser === 'function' &&
+            api.FilingBrowser !== FallbackFilingBrowser) {
+          nativeApi = { FilingBrowser: api.FilingBrowser };
           shim.FilingBrowser = FallbackFilingBrowser;
           window.filing = shim;
           resolve(nativeApi);
         } else {
-          shim.FilingBrowser = FallbackFilingBrowser;
           window.filing = shim;
-          reject(new Error('Library termuat, tetapi API FilingBrowser tidak ditemukan.'));
+          reject(new Error('Bundle termuat, tetapi FilingBrowser tidak ditemukan pada window.filing.'));
         }
       }
 
-      script.src = url;
+      script.src = source.script;
       script.async = true;
       script.crossOrigin = 'anonymous';
       script.onload = () => finish();
-      script.onerror = () => finish(new Error('Gagal mengunduh library: ' + url));
+      script.onerror = () => finish(new Error('Gagal mengunduh bundle browser: ' + source.script));
       document.head.appendChild(script);
     });
 
-    const retryablePromise = promise.catch((error) => {
-      scriptLoads.delete(url);
+    const retryable = promise.catch((error) => {
+      scriptLoads.delete(source.script);
       throw error;
     });
-    scriptLoads.set(url, retryablePromise);
-    return retryablePromise;
+    scriptLoads.set(source.script, retryable);
+    return retryable;
   }
 
   class FallbackFilingBrowser {
@@ -84,25 +83,22 @@
     }
 
     async extract(file, options = {}) {
-      const failures = [];
-
+      const errors = [];
       for (const source of SOURCES) {
         try {
-          const api = nativeApi || await loadLibraryScript(source.script);
+          const api = nativeApi || await loadLibraryScript(source);
           const extractor = new api.FilingBrowser({
             ...this.options,
             wasmUrl: source.wasm
           });
           return await extractor.extract(file, options);
         } catch (error) {
-          failures.push(source.name + ': ' + (error?.message || String(error)));
+          errors.push(source.name + ': ' + (error?.message || String(error)));
         }
       }
-
       throw new Error(
-        'Modul RAR gagal dimuat dari semua CDN. Periksa koneksi internet dan coba lagi. ' +
-        'Arsip berpassword atau RAR multipart mungkin tidak didukung. Detail: ' +
-        failures.join(' | ')
+        'Gagal memuat modul pembaca RAR. Pastikan internet aktif dan coba lagi. ' +
+        'Detail: ' + errors.join(' | ')
       );
     }
   }

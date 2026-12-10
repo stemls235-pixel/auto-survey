@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auto-survey-shell-v3';
+const CACHE_NAME = 'auto-survey-shell-v5';
 const SHELL = [
   './',
   './index.html',
@@ -12,9 +12,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL))
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));
   self.skipWaiting();
 });
 
