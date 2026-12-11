@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 
 let cachedWorkspace = null;
 let confirmAllPending = false;
+let confirmSelectedTestPending = false;
 
 async function findSourceTab() {
   const active = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -87,7 +88,8 @@ async function refreshView() {
   const hasPausedCustomer = !!(run && !run.active && run.formTabId && run.queue && run.queue[run.index]);
   const hasActiveRun = !!(run && run.active);
   $("startBtn").disabled = !workspace || !workspace.customers.length || !workspace.photoCount || hasActiveRun || hasPausedCustomer;
-  $("testBtn").disabled = !workspace || !workspace.matchedCodes || !workspace.matchedCodes.length || hasActiveRun || hasPausedCustomer;
+  $("testBtn").disabled = !workspace || !workspace.matchedCodes || !workspace.matchedCodes.length || hasActiveRun;
+  $("testBtn").textContent = confirmSelectedTestPending ? "TEKAN LAGI UNTUK GANTI ANTREAN & UJI" : "UJI CUSTOMER TERPILIH";
   $("restartBtn").disabled = !hasPausedCustomer || hasActiveRun;
   $("resumeBtn").disabled = !hasPausedCustomer;
   $("pauseBtn").disabled = !hasActiveRun;
@@ -116,7 +118,13 @@ $("syncBtn").addEventListener("click", async () => {
     cachedWorkspace = { ...result, sourceTabId: tab.id, syncedAt: Date.now() };
     await chrome.storage.local.set({ workspace: cachedWorkspace });
     await refreshView();
-    setStatus("Berhasil mengambil " + result.customers.length + " customer dan " + result.photoCount + " foto.", "good");
+    const selected = result.customers.find(customer => customer.code === String(result.selectedCode || ""));
+    setStatus(
+      "Berhasil mengambil " + result.customers.length + " customer dan " + result.photoCount + " foto." +
+      (selected ? " Customer terpilih untuk uji: " + selected.code + " — " + selected.name + "." : " Pilih customer pada aplikasi Auto Survey, lalu sinkronkan ulang sebelum uji."),
+      "good"
+    );
+    confirmSelectedTestPending = false;
   } catch (error) {
     setStatus(error.message || String(error), "error");
   }
@@ -152,23 +160,68 @@ function launchQueue(queue, label) {
   });
 }
 
-$("testBtn").addEventListener("click", () => {
+$("testBtn").addEventListener("click", async () => {
   const workspace = cachedWorkspace;
   if (!workspace) {
     setStatus("Ambil data Auto Survey terlebih dahulu.", "error");
     return;
   }
-  const matched = new Set(workspace.matchedCodes || []);
-  const customer = workspace.customers.find(c =>
-    c.status !== "Terkirim" &&
-    c.status !== "Perlu dicek" &&
-    matched.has(c.code)
-  );
-  if (!customer) {
-    setStatus("Tidak ada customer pending dengan foto yang cocok. Periksa status customer dan pencocokan foto.", "error");
+
+  const selectedCode = String(workspace.selectedCode || "");
+  if (!selectedCode) {
+    setStatus("Belum ada customer yang dipilih. Pilih toko pada aplikasi Auto Survey, lalu tekan AMBIL DATA AUTO SURVEY.", "error");
     return;
   }
-  launchQueue([customer], "uji satu customer");
+
+  const customer = workspace.customers.find(c => c.code === selectedCode);
+  if (!customer) {
+    setStatus("Customer terpilih tidak ditemukan pada data sinkron. Tekan AMBIL DATA AUTO SURVEY lagi.", "error");
+    return;
+  }
+  if (customer.status === "Terkirim" || customer.status === "Perlu dicek") {
+    setStatus("Customer terpilih " + customer.code + " berstatus " + customer.status + " dan tidak akan diuji otomatis.", "error");
+    return;
+  }
+  const matched = new Set(workspace.matchedCodes || []);
+  if (!matched.has(customer.code)) {
+    setStatus("Foto customer terpilih " + customer.code + " belum cocok. Pilih customer lain atau periksa arsip foto.", "error");
+    return;
+  }
+
+  const runData = await chrome.storage.local.get("run");
+  const run = runData.run;
+  const hasPausedCustomer = !!(run && !run.active && run.queue && run.queue[run.index]);
+  if (hasPausedCustomer && !confirmSelectedTestPending) {
+    confirmSelectedTestPending = true;
+    $("testBtn").textContent = "TEKAN LAGI UNTUK GANTI ANTREAN & UJI";
+    setStatus(
+      "Ada antrean lama yang sedang dijeda. Tekan tombol sekali lagi untuk menguji " +
+      customer.code + " — " + customer.name +
+      ". Antrean lama akan disimpan dan dipulihkan setelah pengujian selesai.",
+      ""
+    );
+    return;
+  }
+
+  confirmSelectedTestPending = false;
+  $("testBtn").textContent = "UJI CUSTOMER TERPILIH";
+  setStatus("Menyiapkan uji khusus customer " + customer.code + " — " + customer.name + "…", "good");
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: "START_SELECTED_TEST",
+      queue: [customer],
+      sourceTabId: workspace.sourceTabId
+    });
+    if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Tidak dapat memulai uji customer terpilih.");
+    setStatus(
+      "Google Form dibuka khusus untuk " + customer.code + " — " + customer.name +
+      (result.preservedPausedQueue ? ". Antrean lama disimpan dan akan dipulihkan setelah uji selesai." : "."),
+      "good"
+    );
+    await refreshView();
+  } catch (error) {
+    setStatus(error.message || String(error), "error");
+  }
 });
 
 $("startBtn").addEventListener("click", () => {
