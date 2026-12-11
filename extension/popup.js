@@ -84,9 +84,12 @@ async function refreshView() {
   $("customers").textContent = workspace ? workspace.customers.length : "—";
   $("photos").textContent = workspace ? workspace.photoCount : "—";
   $("pending").textContent = workspace ? workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek").length : "—";
-  $("startBtn").disabled = !workspace || !workspace.customers.length || !workspace.photoCount || !!(run && run.active);
-  $("testBtn").disabled = !workspace || !workspace.matchedCodes || !workspace.matchedCodes.length || !!(run && run.active);
-  $("pauseBtn").disabled = !(run && run.active);
+  const hasPausedCustomer = !!(run && !run.active && run.formTabId && run.queue && run.queue[run.index]);
+  const hasActiveRun = !!(run && run.active);
+  $("startBtn").disabled = !workspace || !workspace.customers.length || !workspace.photoCount || hasActiveRun || hasPausedCustomer;
+  $("testBtn").disabled = !workspace || !workspace.matchedCodes || !workspace.matchedCodes.length || hasActiveRun || hasPausedCustomer;
+  $("resumeBtn").disabled = !hasPausedCustomer;
+  $("pauseBtn").disabled = !hasActiveRun;
   $("startBtn").textContent = confirmAllPending ? "TEKAN LAGI UNTUK MULAI SEMUA" : "MULAI SEMUA CUSTOMER";
   if (run && run.statusText) {
     setStatus(run.statusText, run.active ? "good" : "");
@@ -181,6 +184,18 @@ $("startBtn").addEventListener("click", () => {
     return;
   }
   launchQueue(queue, "semua customer");
+});
+
+$("resumeBtn").addEventListener("click", async () => {
+  setStatus("Memuat ulang pengendali pada tab Google Form yang sama…", "good");
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "RESUME_AUTOMATION" });
+    if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Tidak dapat melanjutkan customer saat ini.");
+    setStatus("Melanjutkan customer " + result.code + " pada tab yang sama. Foto yang sudah tampil akan diperiksa dan tidak diunggah ulang.", "good");
+    await refreshView();
+  } catch (error) {
+    setStatus(error.message || String(error), "error");
+  }
 });
 
 $("pauseBtn").addEventListener("click", () => {
