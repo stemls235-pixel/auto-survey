@@ -191,20 +191,24 @@
   }
 
   function broadcastUploadRoleHints() {
-    if (!isTopFrame) return;
-    const cards = visiblePhotoUploadCards();
-    for (const card of cards) {
-      const role = roleFromQuestion(card.innerText || card.textContent || "");
-      if (!role) continue;
-      for (const frame of card.querySelectorAll("iframe")) {
-        try {
-          frame.contentWindow.postMessage({
-            type: "AUTO_SURVEY_UPLOAD_ROLE",
-            role: role,
-            customerCode: customer ? String(customer.code) : ""
-          }, "*");
-        } catch (_) {}
-      }
+    const hints = isTopFrame
+      ? visiblePhotoUploadCards().map(card => roleFromQuestion(card.innerText || card.textContent || "")).filter(Boolean)
+      : (frameRoleHint ? [frameRoleHint] : []);
+    if (!hints.length) return;
+    const frames = isTopFrame
+      ? visiblePhotoUploadCards().flatMap(card => {
+          const role = roleFromQuestion(card.innerText || card.textContent || "");
+          return role ? Array.from(card.querySelectorAll("iframe")).map(frame => ({ frame, role })) : [];
+        })
+      : Array.from(document.querySelectorAll("iframe")).map(frame => ({ frame, role: frameRoleHint }));
+    for (const item of frames) {
+      try {
+        item.frame.contentWindow.postMessage({
+          type: "AUTO_SURVEY_UPLOAD_ROLE",
+          role: item.role,
+          customerCode: customer ? String(customer.code) : ""
+        }, "*");
+      } catch (_) {}
     }
   }
 
@@ -318,6 +322,7 @@
         role = roleFromQuestion(cards[i].innerText || cards[i].textContent || "");
       }
       if (!role) {
+        if (!isTopFrame && Date.now() - frameScanStartedAt < 12000) return false;
         throw new Error("Kolom upload ditemukan, tetapi label Foto Dalam/Foto Luar belum dapat dipastikan. Demi mencegah foto tertukar, proses dihentikan.");
       }
       await attachInput(input, role);
@@ -343,6 +348,7 @@
     if (Date.now() - frameScanStartedAt > 60000) return;
     busy = true;
     try {
+      broadcastUploadRoleHints();
       const inputs = visibleFileInputs();
       if (inputs.length) {
         await handleUploads();
