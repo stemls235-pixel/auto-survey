@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const CONTENT_VERSION = "1.2.1";
+  const CONTENT_VERSION = "1.2.2";
   if (window.__AUTO_SURVEY_CONTENT_VERSION__ === CONTENT_VERSION) return;
   window.__AUTO_SURVEY_CONTENT_VERSION__ = CONTENT_VERSION;
   window.__AUTO_SURVEY_CONTENT_LOADED__ = true;
@@ -57,6 +57,7 @@
       count: Number(spec.count || 1),
       extraStart: Number(spec.extraStart || 0),
       category: spec.category || "",
+      cardIndex: Number(spec.cardIndex ?? -1),
       detail: detail || ""
     }).catch(() => {});
   }
@@ -237,15 +238,19 @@
     if (spec && spec.card && spec.card.isConnected) return spec.card;
     if (!spec) return null;
     const cards = visiblePhotoUploadCards();
-    return buildUploadSpecs(cards).find(item => item.key === spec.key)?.card || null;
+    const matched = buildUploadSpecs(cards).find(item => item.key === spec.key);
+    if (matched) return matched.card;
+    const cardIndex = Number(spec.cardIndex ?? -1);
+    if (Number.isInteger(cardIndex) && cardIndex >= 0) return cards[cardIndex] || null;
+    return null;
   }
 
   function photoChipVisible(spec, filenames) {
     const names = Array.isArray(filenames) ? filenames : [filenames];
     if (!names.length || names.some(name => !name)) return false;
     const card = findPhotoCard(spec);
-    const text = card ? (card.innerText || card.textContent || "") : "";
-    return names.every(name => text.includes(name));
+    const text = normalize(card ? (card.innerText || card.textContent || "") : "");
+    return names.every(name => text.includes(normalize(name)));
   }
 
   async function getPhotosForSpec(spec) {
