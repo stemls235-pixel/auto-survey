@@ -101,7 +101,31 @@
 
   function validationErrors() {
     const nodes = Array.from(document.querySelectorAll('[role="alert"],.freebirdFormviewerViewItemsItemErrorMessage,[aria-live="assertive"]'));
-    return nodes.map(n => (n.innerText || n.textContent || "").trim()).filter(Boolean);
+    return nodes.filter(visible).map(n => (n.innerText || n.textContent || "").trim()).filter(Boolean);
+  }
+
+  // Google Forms may keep questions from other sections in the DOM.
+  // Only inspect visible question cards so a later photo-upload question
+  // cannot pause automation while an earlier section is on screen.
+  function visibleQuestionCards() {
+    const main = document.querySelector('[role="main"]') || document.body;
+    const cards = Array.from(main.querySelectorAll('.Qr7Oae')).filter(visible);
+    if (cards.length) return cards;
+    return Array.from(main.querySelectorAll('[role="listitem"],[role="group"]')).filter(visible);
+  }
+
+  function visibleFileInputs() {
+    return Array.from(document.querySelectorAll('input[type="file"]')).filter(input => {
+      const container = questionContainer(input);
+      return visible(input) || visible(container);
+    });
+  }
+
+  function hasVisiblePhotoUploadPrompt() {
+    return visibleQuestionCards().some(card => {
+      const text = normalize(card.innerText || card.textContent || "");
+      return /foto|photo|gambar|image/.test(text) && /tambahkan file|add file|upload file/.test(text);
+    });
   }
 
   function questionContainer(element) {
@@ -174,7 +198,7 @@
   }
 
   async function handleUploads() {
-    const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+    const inputs = visibleFileInputs();
     if (!inputs.length) return false;
     for (let i = 0; i < inputs.length; i += 1) {
       const input = inputs[i];
@@ -210,11 +234,11 @@
 
       fillKnownRules();
 
-      const fileInputs = document.querySelectorAll('input[type="file"]');
+      const fileInputs = visibleFileInputs();
       if (fileInputs.length) {
         await handleUploads();
         if (!active) return;
-        const remainingInputs = Array.from(document.querySelectorAll('input[type="file"]')).some(input => !attached.has(input));
+        const remainingInputs = visibleFileInputs().some(input => !attached.has(input));
         if (remainingInputs) {
           busy = false;
           schedule(1200);
@@ -228,9 +252,8 @@
         return;
       }
 
-      const bodyText = normalize(document.body ? document.body.innerText : "");
-      if (/tambahkan file|add file|upload file/.test(bodyText) && /foto|photo/.test(bodyText) && !document.querySelector('input[type="file"]')) {
-        pause("Halaman upload foto terdeteksi, tetapi browser tidak mengekspos input file. Unggah foto secara manual pada kolom yang sesuai, lalu tekan Lanjutkan.");
+      if (hasVisiblePhotoUploadPrompt() && visibleFileInputs().length === 0) {
+        pause("Pertanyaan upload foto sedang tampil, tetapi browser tidak mengekspos input file. Unggah foto secara manual pada kolom yang sesuai, lalu tekan Lanjutkan.");
         return;
       }
 
@@ -260,9 +283,8 @@
         return;
       }
 
-      const bodyTextAfterActions = normalize(document.body ? document.body.innerText : "");
-      if (/tambahkan file|add file|upload file/.test(bodyTextAfterActions) && /foto|photo/.test(bodyTextAfterActions)) {
-        pause("Halaman upload terdeteksi, tetapi input file tidak dapat diakses otomatis. Upload foto pada kolom yang sesuai, lalu tekan Lanjutkan.");
+      if (hasVisiblePhotoUploadPrompt() && visibleFileInputs().length === 0) {
+        pause("Pertanyaan upload foto sedang tampil, tetapi input file tidak dapat diakses otomatis. Upload foto pada kolom yang sesuai, lalu tekan Lanjutkan.");
         return;
       }
 
