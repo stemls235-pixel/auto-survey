@@ -1,4 +1,4 @@
-# Auto Survey Assistant (Android / Vivaldi)
+# Auto Survey Assistant 1.0.5 (Android / Vivaldi)
 
 Ekstensi ini mengendalikan navigasi Google Forms dari data yang sudah diimpor ke Auto Survey PWA. Data customer dan foto dibaca dari IndexedDB lokal pada tab Auto Survey; ekstensi tidak mengirimkannya ke server eksternal milik Auto Survey.
 
