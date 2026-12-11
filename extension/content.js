@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const CONTENT_VERSION = "1.0.8";
+  const CONTENT_VERSION = "1.2.0";
   if (window.__AUTO_SURVEY_CONTENT_VERSION__ === CONTENT_VERSION) return;
   window.__AUTO_SURVEY_CONTENT_VERSION__ = CONTENT_VERSION;
   window.__AUTO_SURVEY_CONTENT_LOADED__ = true;
@@ -19,9 +19,11 @@
   let uploadWaitStarted = 0;
   let uploadDialogStartedAt = 0;
   let activeUploadRole = null;
+  let activeUploadSpec = null;
   let pendingUpload = null;
   let frameScanStartedAt = 0;
   let frameRoleHint = null;
+  let frameUploadSpec = null;
   const attached = new WeakSet();
   const frameUploadedRoles = new Set();
   let statusNode = null;
@@ -43,11 +45,18 @@
     chrome.runtime.sendMessage({ type: "PAGE_STATUS", text: text }).catch(() => {});
   }
 
-  function sendFrameUploadStatus(status, role, detail) {
+  function sendFrameUploadStatus(status, roleOrSpec, detail) {
+    const spec = roleOrSpec && typeof roleOrSpec === "object"
+      ? roleOrSpec
+      : { role: roleOrSpec || null, key: roleOrSpec || null, count: 1, extraStart: 0, category: "" };
     chrome.runtime.sendMessage({
       type: "FRAME_UPLOAD_STATUS",
       status,
-      role: role || null,
+      role: spec.role || null,
+      key: spec.key || spec.role || null,
+      count: Number(spec.count || 1),
+      extraStart: Number(spec.extraStart || 0),
+      category: spec.category || "",
       detail: detail || ""
     }).catch(() => {});
   }
@@ -56,7 +65,7 @@
     active = false;
     busy = false;
     if (!isTopFrame) {
-      sendFrameUploadStatus("error", frameRoleHint, reason);
+      sendFrameUploadStatus("error", frameUploadSpec || frameRoleHint, reason);
       return;
     }
     setStatus("DIJEDA: " + reason);
@@ -192,60 +201,111 @@
 
   function roleFromQuestion(text) {
     const value = normalize(text);
+    if (/freezer|deep[ -]?freeze/.test(value)) return "freezer";
+    if (/chiller|show[ -]?case|showcase/.test(value)) return "chiller";
     if (/\b(luar|depan|eksterior|exterior|outside|front)\b/.test(value)) return "outer";
     if (/\b(dalam|interior|inside)\b/.test(value)) return "inner";
     return null;
   }
 
-  function findPhotoCard(role) {
-    return visiblePhotoUploadCards().find(card =>
-      roleFromQuestion(card.innerText || card.textContent || "") === role
-    ) || null;
+  function buildUploadSpecs(cards) {
+    const roles = cards.map(card => roleFromQuestion(card.innerText || card.textContent || ""));
+    const totals = {};
+    roles.forEach(role => { if (role) totals[role] = (totals[role] || 0) + 1; });
+    const seen = {};
+    return cards.map((card, index) => {
+      const role = roles[index];
+      if (!role) return null;
+      const occurrence = seen[role] || 0;
+      seen[role] = occurrence + 1;
+      const repeatedFreezerCards = role === "freezer" && totals.freezer > 1;
+      const count = role === "freezer" && !repeatedFreezerCards ? 2 : 1;
+      const extraStart = role === "freezer" && repeatedFreezerCards ? occurrence : 0;
+      return {
+        role,
+        key: totals[role] > 1 ? role + ":" + occurrence : role,
+        count,
+        extraStart,
+        category: role === "freezer" || role === "chiller" ? role : "",
+        card,
+        cardIndex: index
+      };
+    }).filter(Boolean);
   }
 
-  function photoChipVisible(role, filename) {
-    if (!filename) return false;
-    const card = findPhotoCard(role);
-    return !!card && (card.innerText || card.textContent || "").includes(filename);
+  function findPhotoCard(spec) {
+    if (spec && spec.card && spec.card.isConnected) return spec.card;
+    if (!spec) return null;
+    const cards = visiblePhotoUploadCards();
+    return buildUploadSpecs(cards).find(item => item.key === spec.key)?.card || null;
+  }
+
+  function photoChipVisible(spec, filenames) {
+    const names = Array.isArray(filenames) ? filenames : [filenames];
+    if (!names.length || names.some(name => !name)) return false;
+    const card = findPhotoCard(spec);
+    const text = card ? (card.innerText || card.textContent || "") : "";
+    return names.every(name => text.includes(name));
+  }
+
+  async function getPhotosForSpec(spec) {
+    const photos = [];
+    if (spec.role === "outer" || spec.role === "inner") {
+      photos.push(await getPhoto(spec.role));
+      return photos;
+    }
+    for (let i = 0; i < Number(spec.count || 1); i += 1) {
+      photos.push(await getPhoto("extra", Number(spec.extraStart || 0) + i, spec.category || spec.role));
+    }
+    return photos;
   }
 
   async function reconcileExistingPhotoUploads() {
     if (!isTopFrame || !customer) return;
-    for (const role of ["inner", "outer"]) {
-      if (frameUploadedRoles.has(role)) continue;
-      const card = findPhotoCard(role);
-      if (!card) continue;
-      const photo = await getPhoto(role).catch(() => null);
-      if (photo && photo.name && (card.innerText || card.textContent || "").includes(photo.name)) {
-        frameUploadedRoles.add(role);
-        if (activeUploadRole === role) activeUploadRole = null;
-        if (pendingUpload && pendingUpload.role === role) pendingUpload = null;
-        setStatus("Foto " + (role === "inner" ? "Dalam" : "Luar") + " sudah terdeteksi di Google Form: " + photo.name + ".");
-      }
+    const specs = buildUploadSpecs(visiblePhotoUploadCards());
+    for (const spec of specs) {
+      if (frameUploadedRoles.has(spec.key)) continue;
+      try {
+        const photos = await getPhotosForSpec(spec);
+        const names = photos.map(photo => photo.name);
+        if (photoChipVisible(spec, names)) {
+          frameUploadedRoles.add(spec.key);
+          if (activeUploadSpec && activeUploadSpec.key === spec.key) {
+            activeUploadRole = null;
+            activeUploadSpec = null;
+          }
+          if (pendingUpload && pendingUpload.key === spec.key) pendingUpload = null;
+          setStatus("Foto " + spec.role + " sudah terdeteksi di Google Form: " + names.join(", ") + ".");
+        }
+      } catch (_) {}
     }
   }
 
   function checkPendingUpload() {
     if (!pendingUpload) return true;
-    if (photoChipVisible(pendingUpload.role, pendingUpload.name)) {
+    const spec = pendingUpload.spec;
+    if (photoChipVisible(spec, pendingUpload.names)) {
+      frameUploadedRoles.add(pendingUpload.key);
+      if (activeUploadSpec && activeUploadSpec.key === pendingUpload.key) {
+        activeUploadRole = null;
+        activeUploadSpec = null;
+      }
+      const names = pendingUpload.names.join(", ");
       const role = pendingUpload.role;
-      const name = pendingUpload.name;
-      frameUploadedRoles.add(role);
-      if (activeUploadRole === role) activeUploadRole = null;
       pendingUpload = null;
       uploadDialogStartedAt = 0;
       uploadWaitStarted = 0;
-      setStatus("Google Form mengonfirmasi Foto " + (role === "inner" ? "Dalam" : "Luar") + ": " + name + ". Memproses foto berikutnya…");
+      setStatus("Google Form mengonfirmasi upload " + role + ": " + names + ". Memproses pertanyaan berikutnya…");
       return true;
     }
     if (Date.now() - pendingUpload.startedAt > 60000) {
       const role = pendingUpload.role;
-      const name = pendingUpload.name;
+      const names = pendingUpload.names.join(", ");
       pendingUpload = null;
-      pause("File " + name + " sudah dipilih, tetapi nama file belum muncul pada kolom Foto " + (role === "inner" ? "Dalam" : "Luar") + ". Google belum mengonfirmasi unggahan.");
+      pause("File " + names + " sudah dipilih, tetapi Google belum mengonfirmasi seluruh foto pada kolom " + role + ".");
       return false;
     }
-    setStatus("File " + pendingUpload.name + " sudah dipilih. Menunggu Google menampilkan konfirmasi di kolom Foto " + (pendingUpload.role === "inner" ? "Dalam" : "Luar") + "…");
+    setStatus("Menunggu Google mengonfirmasi foto " + pendingUpload.names.join(", ") + " pada kolom " + pendingUpload.role + "…");
     return false;
   }
 
@@ -274,28 +334,38 @@
   function broadcastUploadRoleHints() {
     if (isTopFrame) {
       const cards = visiblePhotoUploadCards();
+      const specs = buildUploadSpecs(cards);
       const frames = Array.from(document.querySelectorAll("iframe"));
       for (const frame of frames) {
         const card = frame.closest(".Qr7Oae");
-        const cardRole = card ? roleFromQuestion(card.innerText || card.textContent || "") : null;
-        const role = activeUploadRole || cardRole;
-        if (!role) continue;
+        const spec = activeUploadSpec || (card ? specs.find(item => item.card === card) : null);
+        if (!spec) continue;
         try {
           frame.contentWindow.postMessage({
             type: "AUTO_SURVEY_UPLOAD_ROLE",
-            role,
+            role: spec.role,
+            key: spec.key,
+            count: spec.count,
+            extraStart: spec.extraStart,
+            category: spec.category,
+            cardIndex: spec.cardIndex,
             customerCode: customer ? String(customer.code) : ""
           }, "*");
         } catch (_) {}
       }
       return;
     }
-    if (!frameRoleHint) return;
+    if (!frameUploadSpec) return;
     for (const frame of document.querySelectorAll("iframe")) {
       try {
         frame.contentWindow.postMessage({
           type: "AUTO_SURVEY_UPLOAD_ROLE",
-          role: frameRoleHint,
+          role: frameUploadSpec.role,
+          key: frameUploadSpec.key,
+          count: frameUploadSpec.count,
+          extraStart: frameUploadSpec.extraStart,
+          category: frameUploadSpec.category,
+          cardIndex: frameUploadSpec.cardIndex,
           customerCode: customer ? String(customer.code) : ""
         }, "*");
       } catch (_) {}
@@ -303,16 +373,17 @@
   }
 
   function openNextPhotoUpload(cards) {
-    if (!isTopFrame || activeUploadRole) return false;
-    for (const card of cards) {
-      const role = roleFromQuestion(card.innerText || card.textContent || "");
-      if (!role || frameUploadedRoles.has(role)) continue;
-      const trigger = findUploadTrigger(card);
+    if (!isTopFrame || activeUploadSpec) return false;
+    const specs = buildUploadSpecs(cards);
+    for (const spec of specs) {
+      if (frameUploadedRoles.has(spec.key)) continue;
+      const trigger = findUploadTrigger(spec.card);
       if (!trigger) continue;
-      activeUploadRole = role;
+      activeUploadRole = spec.role;
+      activeUploadSpec = spec;
       uploadDialogStartedAt = Date.now();
       uploadWaitStarted = uploadDialogStartedAt;
-      setStatus("Membuka pemilih file untuk Foto " + (role === "inner" ? "Dalam" : "Luar") + " secara otomatis…");
+      setStatus("Membuka pemilih file untuk upload " + spec.role + (spec.count > 1 ? " (" + spec.count + " foto)" : "") + " secara otomatis…");
       trigger.click();
       return true;
     }
@@ -362,56 +433,70 @@
     }
   }
 
-  async function getPhoto(role) {
+  async function getPhoto(role, extraIndex, category) {
+    const extraRole = role === "freezer" || role === "chiller" || role === "extra";
     const result = await chrome.runtime.sendMessage({
       type: "GET_PHOTO",
       code: String(customer.code),
-      role: role
+      role: extraRole ? "extra" : role,
+      extraIndex: Number(extraIndex || 0),
+      category: category || (extraRole ? role : "")
     });
     if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Foto " + role + " tidak tersedia.");
     return result;
   }
 
-  async function attachInput(input, role) {
+  async function attachInput(input, spec) {
     if (attached.has(input)) return true;
-    const photo = await getPhoto(role);
-    const response = await fetch(photo.dataUrl);
-    const blob = await response.blob();
-    const file = new File([blob], photo.name, { type: photo.type || blob.type || "image/jpeg" });
+    const photos = await getPhotosForSpec(spec);
+    if (photos.length > 1 && !input.multiple) {
+      throw new Error("Kolom " + spec.role + " membutuhkan " + photos.length + " foto, tetapi Google Form hanya menyediakan satu slot file yang dapat diisi. Periksa struktur pertanyaan Freezer.");
+    }
     const transfer = new DataTransfer();
-    transfer.items.add(file);
+    const names = [];
+    for (const photo of photos) {
+      const response = await fetch(photo.dataUrl);
+      const blob = await response.blob();
+      const file = new File([blob], photo.name, { type: photo.type || blob.type || "image/jpeg" });
+      transfer.items.add(file);
+      names.push(photo.name);
+    }
     input.files = transfer.files;
-    if (!input.files || input.files.length !== 1) {
-      throw new Error("Browser menolak pemasangan foto otomatis pada kolom " + role + ".");
+    if (!input.files || input.files.length !== photos.length) {
+      throw new Error("Browser menolak pemasangan " + photos.length + " foto otomatis pada kolom " + spec.role + ".");
     }
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     attached.add(input);
-    setStatus("Foto " + (role === "outer" ? "luar" : "dalam") + " dipilih: " + photo.name + ". Menunggu konfirmasi Google…");
+    setStatus("Foto untuk " + spec.role + " dipilih: " + names.join(", ") + ". Menunggu konfirmasi Google…");
 
     // The file input can live in Google's Drive picker frame while the
-    // uploaded filename chip is rendered in the parent Google Form frame.
+    // uploaded filename chips are rendered in the parent Google Form frame.
     if (!isTopFrame) {
-      sendFrameUploadStatus("selected", role, photo.name);
+      sendFrameUploadStatus("selected", spec, JSON.stringify(names));
       return true;
     }
 
     const started = Date.now();
-    while (Date.now() - started < 45000) {
+    while (Date.now() - started < 60000) {
       await new Promise(resolve => setTimeout(resolve, 700));
-      if (photoChipVisible(role, photo.name)) {
-        frameUploadedRoles.add(role);
-        if (activeUploadRole === role) activeUploadRole = null;
+      if (photoChipVisible(spec, names)) {
+        frameUploadedRoles.add(spec.key);
+        if (activeUploadSpec && activeUploadSpec.key === spec.key) {
+          activeUploadRole = null;
+          activeUploadSpec = null;
+        }
         return true;
       }
     }
-    throw new Error("File " + photo.name + " sudah dipilih, tetapi nama file belum muncul pada kolom Foto " + (role === "inner" ? "Dalam" : "Luar") + ". Google belum mengonfirmasi unggahan.");
+    throw new Error("File " + names.join(", ") + " sudah dipilih, tetapi Google belum mengonfirmasi seluruh foto pada kolom " + spec.role + ".");
   }
 
   async function handleUploads() {
     const inputs = visibleFileInputs();
     if (!inputs.length) return false;
     const cards = visiblePhotoUploadCards();
+    const specs = buildUploadSpecs(cards);
     for (let i = 0; i < inputs.length; i += 1) {
       const input = inputs[i];
       if (attached.has(input)) continue;
@@ -421,23 +506,30 @@
         input.getAttribute("title") || "",
         input.getAttribute("name") || ""
       ].join(" ");
-      // Prefer the active question's explicit role. The whole form contains
-      // both "Foto Dalam" and "Foto Luar", so global text must be last resort.
-      let role = (isTopFrame ? activeUploadRole : frameRoleHint) ||
-        roleFromQuestion(container.innerText || "") ||
-        roleFromQuestion(frameLabelText()) ||
-        roleFromQuestion(inputLabels);
-      if (!role && cards.length === inputs.length && cards[i]) {
-        role = roleFromQuestion(cards[i].innerText || cards[i].textContent || "");
+      let spec = (isTopFrame ? activeUploadSpec : frameUploadSpec) ||
+        specs.find(item => item.card.contains(input)) ||
+        (cards.length === inputs.length ? specs[i] : null);
+      if (!spec) {
+        const role = roleFromQuestion(container.innerText || "") ||
+          roleFromQuestion(frameLabelText()) ||
+          roleFromQuestion(inputLabels);
+        if (role) {
+          spec = {
+            role,
+            key: role,
+            count: role === "freezer" ? 2 : 1,
+            extraStart: 0,
+            category: role === "freezer" || role === "chiller" ? role : "",
+            card: null,
+            cardIndex: -1
+          };
+        }
       }
-      if (!role && inputs.length === 2 && cards.length === 2) {
-        role = roleFromQuestion(cards[i].innerText || cards[i].textContent || "");
-      }
-      if (!role) {
+      if (!spec) {
         if (!isTopFrame && Date.now() - frameScanStartedAt < 12000) return false;
-        throw new Error("Kolom upload ditemukan, tetapi label Foto Dalam/Foto Luar belum dapat dipastikan. Demi mencegah foto tertukar, proses dihentikan.");
+        throw new Error("Kolom upload ditemukan, tetapi label pertanyaan belum dapat dipastikan. Demi mencegah foto tertukar, proses dihentikan.");
       }
-      await attachInput(input, role);
+      await attachInput(input, spec);
     }
     return true;
   }
@@ -451,7 +543,7 @@
     if (isTopFrame) return;
     window.setTimeout(() => scanFrameUploads().catch(error => {
       active = false;
-      sendFrameUploadStatus("error", frameRoleHint, error.message || String(error));
+      sendFrameUploadStatus("error", frameUploadSpec || frameRoleHint, error.message || String(error));
     }), delay || 900);
   }
 
@@ -469,7 +561,7 @@
       }
     } catch (error) {
       active = false;
-      sendFrameUploadStatus("error", frameRoleHint, error.message || String(error));
+      sendFrameUploadStatus("error", frameUploadSpec || frameRoleHint, error.message || String(error));
       return;
     } finally {
       busy = false;
@@ -508,8 +600,8 @@
 
       const uploadCards = visiblePhotoUploadCards();
       if (uploadCards.length) {
-        const neededRoles = uploadCards.map(card => roleFromQuestion(card.innerText || card.textContent || "")).filter(Boolean);
-        const allUploaded = neededRoles.length > 0 && neededRoles.every(role => frameUploadedRoles.has(role));
+        const neededSpecs = buildUploadSpecs(uploadCards);
+        const allUploaded = neededSpecs.length > 0 && neededSpecs.every(spec => frameUploadedRoles.has(spec.key));
         if (!allUploaded) {
           if (!activeUploadRole) {
             const opened = openNextPhotoUpload(uploadCards);
@@ -585,9 +677,18 @@
 
   window.addEventListener("message", event => {
     if (isTopFrame || (event.source !== window.parent && event.source !== window.top) || !event.data || event.data.type !== "AUTO_SURVEY_UPLOAD_ROLE") return;
-    if (!["outer", "inner"].includes(event.data.role)) return;
+    if (!["outer", "inner", "freezer", "chiller"].includes(event.data.role)) return;
     if (event.data.customerCode && customer && String(event.data.customerCode) !== String(customer.code)) return;
     frameRoleHint = event.data.role;
+    frameUploadSpec = {
+      role: event.data.role,
+      key: event.data.key || event.data.role,
+      count: Number(event.data.count || (event.data.role === "freezer" ? 2 : 1)),
+      extraStart: Number(event.data.extraStart || 0),
+      category: event.data.category || "",
+      cardIndex: Number(event.data.cardIndex ?? -1),
+      card: null
+    };
     if (active) scheduleFrameScan(100);
   });
 
@@ -604,7 +705,10 @@
       uploadWaitStarted = 0;
       uploadDialogStartedAt = 0;
       activeUploadRole = null;
+      activeUploadSpec = null;
       pendingUpload = null;
+      frameRoleHint = null;
+      frameUploadSpec = null;
       frameUploadedRoles.clear();
       frameScanStartedAt = Date.now();
       if (isTopFrame) {
@@ -628,18 +732,35 @@
         scheduleFrameScan(300);
       }
     } else if (message.type === "FRAME_UPLOAD_STATUS" && isTopFrame) {
-      if (message.status === "selected" && ["outer", "inner"].includes(message.role)) {
-        pendingUpload = {
+      if (message.status === "selected" && ["outer", "inner", "freezer", "chiller"].includes(message.role)) {
+        let names = [];
+        try { names = JSON.parse(message.detail || "[]"); } catch (_) { names = String(message.detail || "").split("|").filter(Boolean); }
+        const spec = {
           role: message.role,
-          name: message.detail || "",
+          key: message.key || message.role,
+          count: Number(message.count || 1),
+          extraStart: Number(message.extraStart || 0),
+          category: message.category || "",
+          cardIndex: Number(message.cardIndex ?? -1),
+          card: null
+        };
+        pendingUpload = {
+          spec,
+          role: message.role,
+          key: spec.key,
+          names,
           startedAt: Date.now()
         };
-        setStatus("Foto " + (message.role === "inner" ? "Dalam" : "Luar") + " dipilih oleh pemilih Google. Menunggu nama file muncul pada formulir…");
+        setStatus("Foto " + names.join(", ") + " dipilih. Menunggu Google mengonfirmasi kolom " + message.role + "…");
         schedule(300);
-      } else if (message.status === "done" && ["outer", "inner"].includes(message.role)) {
-        frameUploadedRoles.add(message.role);
-        if (activeUploadRole === message.role) activeUploadRole = null;
-        setStatus("Foto " + (message.role === "outer" ? "luar" : "dalam") + " berhasil dipasang otomatis. Memeriksa kolom lainnya…");
+      } else if (message.status === "done" && ["outer", "inner", "freezer", "chiller"].includes(message.role)) {
+        const key = message.key || message.role;
+        frameUploadedRoles.add(key);
+        if (activeUploadSpec && activeUploadSpec.key === key) {
+          activeUploadRole = null;
+          activeUploadSpec = null;
+        }
+        setStatus("Upload " + message.role + " berhasil dipasang otomatis. Memeriksa kolom lainnya…");
         schedule(300);
       } else if (message.status === "error") {
         pause("Upload foto otomatis gagal: " + (message.detail || "alasan tidak diketahui."));
