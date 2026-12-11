@@ -26,6 +26,7 @@ async function readPhotoFromWorkspace(code, role, extraIndex = 0, category = "")
 
   const knownCodes = new Set((saved.customers || []).map(c => String(c.code || "")));
   const map = new Map();
+
   function findCode(text) {
     const re = /(^|[^\d])(\d{8})(?!\d)/g;
     let match;
@@ -34,43 +35,91 @@ async function readPhotoFromWorkspace(code, role, extraIndex = 0, category = "")
     }
     return null;
   }
+
+  function suffixAfterCode(name, customerCode) {
+    const basename = String(name || "").split(/[\\/]/).pop();
+    const stem = basename.replace(/\.(jpe?g|png|webp|heic|bmp)$/i, "");
+    const position = stem.indexOf(String(customerCode));
+    if (position < 0) return "";
+    const tail = stem.slice(position + String(customerCode).length)
+      .replace(/^[\s_-]+/, "")
+      .replace(/[\s_-]+/g, "")
+      .toUpperCase();
+    const match = tail.match(/^([CFX])\d*$/);
+    return match ? match[1] : "";
+  }
+
   for (const photo of (saved.photos || [])) {
     const pathname = String(photo.pathname || photo.name || "");
     const filename = String(photo.name || pathname.split(/[\\/]/).pop() || "");
     const found = findCode(filename) || findCode(pathname);
     if (!found) continue;
-    const tokens = (filename + " " + pathname).split(found).join(" ").replace(/\.(jpe?g|png|webp|heic|bmp)(?=$|\s)/ig, " ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-    const extra = tokens.some(t => ["xx","extra","tambahan","additional","other"].includes(t) || /^x{2,}$/.test(t));
-    const inner = !extra && (tokens.some(t => ["dalam","inner","inside","interior","x"].includes(t)));
-    const outer = !extra && !inner && tokens.some(t => ["luar","depan","front","outer","exterior"].includes(t));
-    if (!map.has(found)) map.set(found, { outer: null, inner: null, extras: [] });
+
+    const suffix = suffixAfterCode(filename, found) || suffixAfterCode(pathname, found);
+    const tokens = (filename + " " + pathname)
+      .split(found)
+      .join(" ")
+      .replace(/\.(jpe?g|png|webp|heic|bmp)(?=$|\s)/ig, " ")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+
+    const categoryExtra = suffix === "C" ? "chiller" : suffix === "F" ? "freezer" : "";
+    const genericExtra = tokens.some(t =>
+      ["xx", "extra", "tambahan", "additional", "other"].includes(t) || /^x{2,}$/.test(t)
+    );
+    const inner = !categoryExtra && !genericExtra && (
+      suffix === "X" || tokens.some(t => ["dalam", "inner", "inside", "interior", "x"].includes(t))
+    );
+    const outer = !categoryExtra && !genericExtra && !inner &&
+      tokens.some(t => ["luar", "depan", "front", "outer", "exterior"].includes(t));
+
+    if (!map.has(found)) {
+      map.set(found, { outer: null, inner: null, extras: [], chiller: [], freezer: [] });
+    }
     const entry = map.get(found);
-    if (extra) entry.extras.push(photo);
-    else if (inner) { if (!entry.inner) entry.inner = photo; else entry.extras.push(photo); }
-    else if (outer || !entry.outer) { if (!entry.outer) entry.outer = photo; else entry.extras.push(photo); }
-    else entry.extras.push(photo);
+
+    if (categoryExtra === "chiller") entry.chiller.push(photo);
+    else if (categoryExtra === "freezer") entry.freezer.push(photo);
+    else if (genericExtra) entry.extras.push(photo);
+    else if (inner) {
+      if (!entry.inner) entry.inner = photo;
+      else entry.extras.push(photo);
+    } else if (outer || !entry.outer) {
+      if (!entry.outer) entry.outer = photo;
+      else entry.extras.push(photo);
+    } else {
+      entry.extras.push(photo);
+    }
   }
+
   const entry = map.get(String(code));
   if (!entry) return { ok: false, error: "Foto untuk customer " + code + " tidak ditemukan." };
+
   let photo = null;
   if (role === "extra") {
-    const extras = entry.extras || [];
-    const categoryPattern = category === "freezer"
-      ? /freezer|deep[ -]?freeze/i
-      : category === "chiller"
-        ? /chiller|show[ -]?case|showcase/i
-        : null;
-    const categoryMatches = categoryPattern
-      ? extras.filter(item => categoryPattern.test(String(item.name || "") + " " + String(item.pathname || "")))
-      : [];
-    const pool = categoryMatches.length > Number(extraIndex) ? categoryMatches : extras;
-    photo = pool[Number(extraIndex) || 0] || null;
+    // Urutan foto tambahan: suffix kategori (C/F), lalu foto X (dalam),
+    // kemudian foto utama berkode customer tanpa suffix. Freezer meminta dua foto.
+    const categoryPhotos = category === "freezer" ? entry.freezer : category === "chiller" ? entry.chiller : [];
+    const candidates = [
+      ...categoryPhotos,
+      ...(entry.inner ? [entry.inner] : []),
+      ...(entry.outer ? [entry.outer] : [])
+    ];
+    photo = candidates[Number(extraIndex) || 0] || null;
     if (!photo || !photo.blob) {
-      return { ok: false, error: "Foto tambahan ke-" + (Number(extraIndex || 0) + 1) + " untuk customer " + code + " tidak ditemukan dalam arsip. Periksa foto tambahan pada RAR." };
+      return {
+        ok: false,
+        error: "Foto tambahan ke-" + (Number(extraIndex || 0) + 1) +
+          " untuk " + (category || "customer") + " " + code +
+          " tidak ditemukan. Urutan pencarian: suffix " +
+          (category === "freezer" ? "F" : "C") + ", lalu X, lalu kode customer."
+      };
     }
   } else {
     photo = role === "inner" ? (entry.inner || entry.outer) : (entry.outer || entry.inner);
   }
+
   if (!photo || !photo.blob) return { ok: false, error: "Foto " + role + " customer " + code + " tidak ditemukan." };
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
