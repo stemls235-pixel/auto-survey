@@ -9,7 +9,7 @@ async function saveRun(run) {
   await chrome.storage.local.set({ [STATE_KEY]: run });
 }
 
-async function readPhotoFromWorkspace(code, role) {
+async function readPhotoFromWorkspace(code, role, extraIndex = 0, category = "") {
   const request = indexedDB.open("auto-survey-local", 1);
   const db = await new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -52,7 +52,25 @@ async function readPhotoFromWorkspace(code, role) {
   }
   const entry = map.get(String(code));
   if (!entry) return { ok: false, error: "Foto untuk customer " + code + " tidak ditemukan." };
-  const photo = role === "inner" ? (entry.inner || entry.outer) : (entry.outer || entry.inner);
+  let photo = null;
+  if (role === "extra") {
+    const extras = entry.extras || [];
+    const categoryPattern = category === "freezer"
+      ? /freezer|deep[ -]?freeze/i
+      : category === "chiller"
+        ? /chiller|show[ -]?case|showcase/i
+        : null;
+    const categoryMatches = categoryPattern
+      ? extras.filter(item => categoryPattern.test(String(item.name || "") + " " + String(item.pathname || "")))
+      : [];
+    const pool = categoryMatches.length > Number(extraIndex) ? categoryMatches : extras;
+    photo = pool[Number(extraIndex) || 0] || null;
+    if (!photo || !photo.blob) {
+      return { ok: false, error: "Foto tambahan ke-" + (Number(extraIndex || 0) + 1) + " untuk customer " + code + " tidak ditemukan dalam arsip. Periksa foto tambahan pada RAR." };
+    }
+  } else {
+    photo = role === "inner" ? (entry.inner || entry.outer) : (entry.outer || entry.inner);
+  }
   if (!photo || !photo.blob) return { ok: false, error: "Foto " + role + " customer " + code + " tidak ditemukan." };
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -375,7 +393,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         target: { tabId: run.sourceTabId },
         world: "MAIN",
         func: readPhotoFromWorkspace,
-        args: [String(message.code), String(message.role)]
+        args: [String(message.code), String(message.role), Number(message.extraIndex || 0), String(message.category || "")]
       });
       return results && results[0] ? results[0].result : { ok: false, error: "Foto tidak dapat dibaca." };
     }
