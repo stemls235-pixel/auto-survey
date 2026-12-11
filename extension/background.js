@@ -238,6 +238,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return results && results[0] ? results[0].result : { ok: false, error: "Foto tidak dapat dibaca." };
     }
 
+    if (message.type === "FRAME_UPLOAD_STATUS") {
+      const run = await getRun();
+      if (run && sender.tab && sender.tab.id === run.formTabId && sender.frameId !== 0) {
+        if (message.status === "done") {
+          run.statusText = "Foto " + (message.role === "outer" ? "luar" : "dalam") + " berhasil dipasang dari frame Google Forms.";
+          await saveRun(run);
+        }
+        chrome.tabs.sendMessage(run.formTabId, {
+          type: "FRAME_UPLOAD_STATUS",
+          status: String(message.status || ""),
+          role: message.role || null,
+          detail: String(message.detail || "")
+        }, { frameId: 0 }).catch(error => console.warn("Gagal meneruskan status upload frame:", error));
+      }
+      return { ok: true };
+    }
+
     if (message.type === "PAGE_STATUS") {
       const run = await getRun();
       if (run && sender.tab && sender.tab.id === run.formTabId) {
