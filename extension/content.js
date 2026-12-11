@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const CONTENT_VERSION = "1.2.3";
+  const CONTENT_VERSION = "1.2.4";
   if (window.__AUTO_SURVEY_CONTENT_VERSION__ === CONTENT_VERSION) return;
   window.__AUTO_SURVEY_CONTENT_VERSION__ = CONTENT_VERSION;
   window.__AUTO_SURVEY_CONTENT_LOADED__ = true;
