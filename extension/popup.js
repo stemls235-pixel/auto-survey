@@ -31,15 +31,32 @@ async function readWorkspaceFromPage() {
   }));
   const photos = saved.photos || [];
   const knownCodes = new Set(customers.map(c => c.code));
-  const matchedCodes = new Set();
-  for (const photo of photos) {
-    const text = String(photo.name || "") + " " + String(photo.pathname || "");
+  const photoMap = new Map();
+  function findKnownCode(text) {
     const re = /(^|[^\d])(\d{8})(?!\d)/g;
     let match;
-    while ((match = re.exec(text)) !== null) {
-      if (knownCodes.has(match[2])) matchedCodes.add(match[2]);
+    while ((match = re.exec(String(text || ""))) !== null) {
+      if (knownCodes.has(match[2])) return match[2];
+    }
+    return null;
+  }
+  for (const photo of photos) {
+    const pathname = String(photo.pathname || photo.name || "");
+    const filename = String(photo.name || pathname.split(/[\\/]/).pop() || "");
+    const code = findKnownCode(filename) || findKnownCode(pathname);
+    if (!code) continue;
+    const tokens = (filename + " " + pathname).split(code).join(" ").replace(/\.(jpe?g|png|webp|heic|bmp)(?=$|\s)/ig, " ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const extra = tokens.some(t => ["xx","extra","tambahan","additional","other"].includes(t) || /^x{2,}$/.test(t));
+    const inner = !extra && tokens.some(t => ["dalam","inner","inside","interior","x"].includes(t));
+    const outer = !extra && !inner && tokens.some(t => ["luar","depan","front","outer","exterior"].includes(t));
+    if (!photoMap.has(code)) photoMap.set(code, { outer: false, inner: false });
+    const entry = photoMap.get(code);
+    if (!extra) {
+      if (inner) entry.inner = true;
+      else if (outer || !entry.outer) entry.outer = true;
     }
   }
+  const matchedCodes = Array.from(photoMap.entries()).filter(item => item[1].outer || item[1].inner).map(item => item[0]);
   return {
     ok: true,
     customers,
