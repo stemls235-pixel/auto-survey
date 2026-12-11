@@ -260,8 +260,8 @@
         return;
       }
 
-      const bodyText = normalize(document.body ? document.body.innerText : "");
-      if (/tambahkan file|add file|upload file/.test(bodyText) && /foto|photo/.test(bodyText)) {
+      const bodyTextAfterActions = normalize(document.body ? document.body.innerText : "");
+      if (/tambahkan file|add file|upload file/.test(bodyTextAfterActions) && /foto|photo/.test(bodyTextAfterActions)) {
         pause("Halaman upload terdeteksi, tetapi input file tidak dapat diakses otomatis. Upload foto pada kolom yang sesuai, lalu tekan Lanjutkan.");
         return;
       }
