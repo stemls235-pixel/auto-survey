@@ -104,19 +104,33 @@
       return null;
     }
 
+    function suffixAfterCode(name, code) {
+      const basename = String(name || '').split(/[\\/]/).pop();
+      const stem = basename.replace(/\.(jpe?g|png|webp|heic|bmp)$/i, '');
+      const position = stem.indexOf(String(code));
+      if (position < 0) return '';
+      const tail = stem.slice(position + String(code).length)
+        .replace(/^[\s_-]+/, '')
+        .replace(/[\s_-]+/g, '')
+        .toUpperCase();
+      const match = tail.match(/^([CFX])\d*$/);
+      return match ? match[1] : '';
+    }
+
     for (const photo of state.photos) {
       const pathname = String(photo.pathname || photo.name || '');
       const filename = String(photo.name || pathname.split(/[\\/]/).pop() || '');
       const code = findKnownCode(filename) || findKnownCode(pathname);
       if (!code) continue;
 
+      const suffix = suffixAfterCode(filename, code) || suffixAfterCode(pathname, code);
       const descriptor = (filename + ' ' + pathname)
         .replace(/\.(jpe?g|png|webp|heic|bmp)(?=$|\s)/ig, ' ')
         .split(code).join(' ')
         .toLowerCase();
       const tokens = descriptor.split(/[^a-z0-9]+/).filter(Boolean);
 
-      const isExtra = tokens.some(token =>
+      const isExtra = suffix === 'C' || suffix === 'F' || tokens.some(token =>
         ['xx', 'extra', 'tambahan', 'additional', 'other'].includes(token) ||
         /^x{2,}$/.test(token)
       );
@@ -126,7 +140,7 @@
       const explicitOuter = tokens.some(token =>
         ['depan', 'luar', 'front', 'outer', 'exterior'].includes(token)
       );
-      const legacyInner = tokens.includes('x');
+      const legacyInner = suffix === 'X' || tokens.includes('x');
       const isInner = !isExtra && (
         explicitInner || (!explicitOuter && legacyInner)
       );
@@ -150,6 +164,7 @@
       }
     }
   }
+
   function getCustomerPhotos(customer) {
     const entry = photoMap.get(customer.code) || { outer: null, inner: null, extras: [] };
     const outer = entry.outer || entry.inner || null;
