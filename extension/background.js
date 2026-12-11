@@ -218,7 +218,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             index: run.index,
             total: run.queue.length,
             autoSubmit: run.autoSubmit
-          }).catch(error => console.warn("Gagal mengirim START_CUSTOMER:", error));
+          }, { frameId: sender.frameId }).catch(error => console.warn("Gagal mengirim START_CUSTOMER:", error));
           return { ok: true, started: true };
         }
         if (matchesCurrentForm || !run.formTabId) return { ok: true, waiting: true };
