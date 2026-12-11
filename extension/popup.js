@@ -30,10 +30,21 @@ async function readWorkspaceFromPage() {
     status: String(c.status || "Menunggu")
   }));
   const photos = saved.photos || [];
+  const knownCodes = new Set(customers.map(c => c.code));
+  const matchedCodes = new Set();
+  for (const photo of photos) {
+    const text = String(photo.name || "") + " " + String(photo.pathname || "");
+    const re = /(^|[^\d])(\d{8})(?!\d)/g;
+    let match;
+    while ((match = re.exec(text)) !== null) {
+      if (knownCodes.has(match[2])) matchedCodes.add(match[2]);
+    }
+  }
   return {
     ok: true,
     customers,
     photoCount: photos.length,
+    matchedCodes: Array.from(matchedCodes),
     excelName: saved.excelName || "",
     archiveName: saved.archiveName || "",
     selectedCode: saved.selectedCode || null
@@ -48,6 +59,7 @@ async function refreshView() {
   $("photos").textContent = workspace ? workspace.photoCount : "—";
   $("pending").textContent = workspace ? workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek").length : "—";
   $("startBtn").disabled = !workspace || !workspace.customers.length || !workspace.photoCount || !!(run && run.active);
+  $("testBtn").disabled = !workspace || !workspace.matchedCodes || !workspace.matchedCodes.length || !!(run && run.active);
   $("pauseBtn").disabled = !(run && run.active);
   if (run && run.statusText) {
     $("status").textContent = run.statusText;
@@ -83,29 +95,51 @@ $("syncBtn").addEventListener("click", async () => {
   }
 });
 
+async function startQueue(queue, label) {
+  const data = await chrome.storage.local.get("workspace");
+  const workspace = data.workspace;
+  if (!workspace) throw new Error("Ambil data Auto Survey terlebih dahulu.");
+  if (!queue.length) throw new Error("Tidak ada customer yang memenuhi syarat.");
+  const yes = confirm(
+    "Mulai " + label + " untuk " + queue.length + " customer?\n\n" +
+    "Ekstensi akan membuka link prefilled, melewati halaman yang sudah terisi, mengunggah foto yang cocok, lalu menekan Kirim setelah semua pemeriksaan lolos.\n\n" +
+    "Jika ada jawaban wajib yang kosong atau foto tidak cocok, proses akan berhenti. Pastikan data Excel dan foto benar."
+  );
+  if (!yes) return;
+  $("status").textContent = "Menyiapkan antrean otomatis…";
+  const result = await chrome.runtime.sendMessage({
+    type: "START_AUTOMATION",
+    queue,
+    sourceTabId: workspace.sourceTabId
+  });
+  if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Tidak dapat memulai otomatisasi.");
+  $("status").textContent = "Otomatisasi dimulai. Form customer pertama sedang dibuka.";
+  $("status").className = "good";
+  await refreshView();
+}
+
+$("testBtn").addEventListener("click", async () => {
+  try {
+    const data = await chrome.storage.local.get("workspace");
+    const workspace = data.workspace;
+    if (!workspace) throw new Error("Ambil data Auto Survey terlebih dahulu.");
+    const matched = new Set(workspace.matchedCodes || []);
+    const customer = workspace.customers.find(c => c.status !== "Terkirim" && c.status !== "Perlu dicek" && matched.has(c.code));
+    if (!customer) throw new Error("Tidak ada customer pending yang memiliki foto cocok.");
+    await startQueue([customer], "uji satu customer (" + customer.code + ")");
+  } catch (error) {
+    $("status").textContent = error.message || String(error);
+    $("status").className = "error";
+  }
+});
+
 $("startBtn").addEventListener("click", async () => {
   try {
     const data = await chrome.storage.local.get("workspace");
     const workspace = data.workspace;
     if (!workspace) throw new Error("Ambil data Auto Survey terlebih dahulu.");
     const queue = workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek");
-    if (!queue.length) throw new Error("Semua customer sudah berstatus terkirim.");
-    const yes = confirm(
-      "Mulai otomatis untuk " + queue.length + " customer?\n\n" +
-      "Ekstensi akan membuka link prefilled, melewati halaman yang sudah terisi, mengunggah foto yang cocok, lalu menekan Kirim setelah semua pemeriksaan lolos.\n\n" +
-      "Jika ada jawaban wajib yang kosong atau foto tidak cocok, proses akan berhenti. Pastikan data Excel dan foto benar."
-    );
-    if (!yes) return;
-    $("status").textContent = "Menyiapkan antrean otomatis…";
-    const result = await chrome.runtime.sendMessage({
-      type: "START_AUTOMATION",
-      queue,
-      sourceTabId: workspace.sourceTabId
-    });
-    if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Tidak dapat memulai otomatisasi.");
-    $("status").textContent = "Otomatisasi dimulai. Form customer pertama sedang dibuka.";
-    $("status").className = "good";
-    await refreshView();
+    await startQueue(queue, "otomatisasi semua customer");
   } catch (error) {
     $("status").textContent = error.message || String(error);
     $("status").className = "error";
