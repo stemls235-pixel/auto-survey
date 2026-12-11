@@ -478,6 +478,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           type: "FRAME_UPLOAD_STATUS",
           status: String(message.status || ""),
           role: message.role || null,
+          // Preserve the exact upload-card identity from the child frame.
+          // Freezer can appear on multiple cards (freezer:0, freezer:1);
+          // dropping these fields makes the parent wait on a card it cannot find.
+          key: message.key || message.role || null,
+          count: Number(message.count || 1),
+          extraStart: Number(message.extraStart || 0),
+          category: String(message.category || ""),
+          cardIndex: Number(message.cardIndex ?? -1),
           detail: String(message.detail || "")
         }, { frameId: 0 }).catch(error => console.warn("Gagal meneruskan status upload frame:", error));
       }
