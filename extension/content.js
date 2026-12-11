@@ -197,7 +197,7 @@
     return candidates.find(element => {
       if (!visible(element)) return false;
       const text = normalize(element.innerText || element.getAttribute("aria-label") || element.value || "");
-      return /^(tambahkan file|add file)$/i.test(text);
+      return text === "tambahkan file" || text === "add file" || text.includes("tambahkan file");
     }) || null;
   }
 
@@ -359,15 +359,17 @@
       const input = inputs[i];
       if (attached.has(input)) continue;
       const container = questionContainer(input);
-      const labels = [
-        container.innerText || "",
+      const inputLabels = [
         input.getAttribute("aria-label") || "",
         input.getAttribute("title") || "",
-        input.getAttribute("name") || "",
-        document.body ? document.body.innerText : "",
-        frameLabelText()
+        input.getAttribute("name") || ""
       ].join(" ");
-      let role = roleFromQuestion(labels) || frameRoleHint || (isTopFrame ? activeUploadRole : null);
+      // Prefer the active question's explicit role. The whole form contains
+      // both "Foto Dalam" and "Foto Luar", so global text must be last resort.
+      let role = (isTopFrame ? activeUploadRole : frameRoleHint) ||
+        roleFromQuestion(container.innerText || "") ||
+        roleFromQuestion(frameLabelText()) ||
+        roleFromQuestion(inputLabels);
       if (!role && cards.length === inputs.length && cards[i]) {
         role = roleFromQuestion(cards[i].innerText || cards[i].textContent || "");
       }
