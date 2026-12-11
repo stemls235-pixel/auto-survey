@@ -52,10 +52,10 @@ async function readWorkspaceFromPage() {
     const stem = filename.split(/[\\/]/).pop().replace(/\.(jpe?g|png|webp|heic|bmp)$/i, "");
     const codeAt = stem.indexOf(code);
     const suffixTail = codeAt < 0 ? "" : stem.slice(codeAt + code.length).replace(/^[\s_-]+/, "").replace(/[\s_-]+/g, "").toUpperCase();
-    const suffixMatch = suffixTail.match(/^([CFX])\d*$/);
+    const suffixMatch = suffixTail.match(/^(FF|[CFX])\d*$/);
     const suffix = suffixMatch ? suffixMatch[1] : "";
     const tokens = (filename + " " + pathname).split(code).join(" ").replace(/\.(jpe?g|png|webp|heic|bmp)(?=$|\s)/ig, " ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-    const extra = suffix === "C" || suffix === "F" || tokens.some(t => ["xx","extra","tambahan","additional","other"].includes(t) || /^x{2,}$/.test(t));
+    const extra = suffix === "C" || suffix === "F" || suffix === "FF" || tokens.some(t => ["xx","extra","tambahan","additional","other"].includes(t) || /^x{2,}$/.test(t));
     const inner = !extra && (suffix === "X" || tokens.some(t => ["dalam","inner","inside","interior","x"].includes(t)));
     const outer = !extra && !inner && tokens.some(t => ["luar","depan","front","outer","exterior"].includes(t));
     if (!photoMap.has(code)) photoMap.set(code, { outer: false, inner: false });
