@@ -47,3 +47,11 @@ Ekstensi menggunakan DOM Google Forms dan pemilih file Google yang dapat berubah
 - Setelah memilih toko pada aplikasi, tekan **AMBIL DATA AUTO SURVEY** di popup ekstensi agar kode customer pilihan tersinkron.
 - Jika ada antrean lama yang dijeda, ekstensi meminta konfirmasi dua kali sebelum mengganti sementara antrean untuk pengujian. Antrean lama disimpan dan dipulihkan setelah customer uji berhasil dikirim.
 - Customer berstatus **Terkirim** atau **Perlu dicek** tidak dijalankan sebagai uji otomatis.
+
+
+### Versi 1.2.0 — Upload foto freezer dan chiller
+- Mengenali pertanyaan upload **Freezer** dan **Chiller/Showcase Pribadi** sebagai kolom foto tambahan.
+- Mengambil foto tambahan dari arsip RAR berdasarkan kode customer. Foto bertanda freezer/chiller diprioritaskan jika nama file memuat kategorinya; jika tidak, sistem menggunakan urutan foto tambahan untuk customer tersebut.
+- Untuk satu kolom Freezer, sistem menyiapkan dua foto dalam satu unggahan multi-file. Jika Google Form menyediakan dua kartu upload Freezer terpisah, sistem memasang satu foto pada setiap kartu.
+- Untuk Chiller/Showcase, sistem memasang satu foto tambahan.
+- Sistem menunggu konfirmasi nama semua file dari Google Form sebelum melanjutkan ke halaman berikutnya. Jika jumlah foto tambahan kurang atau input file tidak mendukung jumlah yang diminta, proses dijeda dengan alasan yang jelas; tidak akan submit dengan foto yang kurang.
