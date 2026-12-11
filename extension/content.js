@@ -496,30 +496,28 @@
     }
   });
 
-  if (isTopFrame) {
-    buildOverlay();
-    let readyAttempts = 0;
-    let readyAcknowledged = false;
-    async function announceReady() {
-      if (readyAcknowledged) return;
-      try {
-        const response = await chrome.runtime.sendMessage({ type: "CONTENT_READY" });
-        if (response && response.started) {
-          readyAcknowledged = true;
-          return;
-        }
-        const run = await chrome.runtime.sendMessage({ type: "GET_STATUS" }).catch(() => null);
-        if (run && run.active && readyAttempts < 120) {
-          readyAttempts += 1;
-          window.setTimeout(announceReady, 1000);
-        }
-      } catch (error) {
-        if (readyAttempts < 120) {
-          readyAttempts += 1;
-          window.setTimeout(announceReady, 1000);
-        }
+  if (isTopFrame) buildOverlay();
+  let readyAttempts = 0;
+  let readyAcknowledged = false;
+  async function announceReady() {
+    if (readyAcknowledged) return;
+    try {
+      const response = await chrome.runtime.sendMessage({ type: "CONTENT_READY" });
+      if (response && response.started) {
+        readyAcknowledged = true;
+        return;
+      }
+      const run = await chrome.runtime.sendMessage({ type: "GET_STATUS" }).catch(() => null);
+      if (run && run.active && readyAttempts < 120) {
+        readyAttempts += 1;
+        window.setTimeout(announceReady, 1000);
+      }
+    } catch (error) {
+      if (readyAttempts < 120) {
+        readyAttempts += 1;
+        window.setTimeout(announceReady, 1000);
       }
     }
-    announceReady();
   }
+  announceReady();
 })();
