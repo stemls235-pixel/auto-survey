@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Auto Survey Assistant",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Mengotomatisasi navigasi Google Forms dari data Auto Survey yang tersimpan lokal.",
   "permissions": [
     "storage",
