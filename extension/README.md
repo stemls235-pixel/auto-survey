@@ -1,4 +1,4 @@
-# Auto Survey Assistant 1.0.9 (Android / Vivaldi)
+# Auto Survey Assistant 1.1.0 (Android / Vivaldi)
 
 Ekstensi ini mengendalikan navigasi Google Forms dari data yang sudah diimpor ke Auto Survey PWA. Data customer dan foto dibaca dari IndexedDB lokal pada tab Auto Survey; ekstensi tidak mengirimkannya ke server eksternal milik Auto Survey.
 
@@ -40,3 +40,10 @@ Ekstensi ini mengendalikan navigasi Google Forms dari data yang sudah diimpor ke
 ## Batasan
 
 Ekstensi menggunakan DOM Google Forms dan pemilih file Google yang dapat berubah sewaktu-waktu. Versi 1.0.9 membuka pemilih file secara otomatis, memverifikasi nama file pada kartu pertanyaan Google Form, menyediakan pemulihan pada tab yang sama, dan dapat membuka ulang customer aktif dari halaman pertama jika tab sebelumnya ditutup. Upload tetap bergantung pada apakah Vivaldi mengekspos input file dan Google menerima file yang dipasangkan oleh ekstensi. Jika browser tetap membatasi akses tersebut, ekstensi berhenti dan meminta pemeriksaan manual; status customer tidak akan ditandai terkirim tanpa halaman konfirmasi.
+
+
+### Versi 1.1.0 — Uji customer terpilih
+- Tombol **UJI CUSTOMER TERPILIH** menggunakan customer yang sedang dipilih pada aplikasi Auto Survey, bukan customer pending pertama.
+- Setelah memilih toko pada aplikasi, tekan **AMBIL DATA AUTO SURVEY** di popup ekstensi agar kode customer pilihan tersinkron.
+- Jika ada antrean lama yang dijeda, ekstensi meminta konfirmasi dua kali sebelum mengganti sementara antrean untuk pengujian. Antrean lama disimpan dan dipulihkan setelah customer uji berhasil dikirim.
+- Customer berstatus **Terkirim** atau **Perlu dicek** tidak dijalankan sebagai uji otomatis.
