@@ -113,7 +113,7 @@
         .replace(/^[\s_-]+/, '')
         .replace(/[\s_-]+/g, '')
         .toUpperCase();
-      const match = tail.match(/^([CFX])\d*$/);
+      const match = tail.match(/^(FF|[CFX])\d*$/);
       return match ? match[1] : '';
     }
 
@@ -130,7 +130,7 @@
         .toLowerCase();
       const tokens = descriptor.split(/[^a-z0-9]+/).filter(Boolean);
 
-      const isExtra = suffix === 'C' || suffix === 'F' || tokens.some(token =>
+      const isExtra = suffix === 'C' || suffix === 'F' || suffix === 'FF' || tokens.some(token =>
         ['xx', 'extra', 'tambahan', 'additional', 'other'].includes(token) ||
         /^x{2,}$/.test(token)
       );
