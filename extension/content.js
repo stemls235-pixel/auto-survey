@@ -1,7 +1,11 @@
 (() => {
   "use strict";
-  if (window.__AUTO_SURVEY_CONTENT_LOADED__) return;
+  const CONTENT_VERSION = "1.0.8";
+  if (window.__AUTO_SURVEY_CONTENT_VERSION__ === CONTENT_VERSION) return;
+  window.__AUTO_SURVEY_CONTENT_VERSION__ = CONTENT_VERSION;
   window.__AUTO_SURVEY_CONTENT_LOADED__ = true;
+  const previousOverlay = document.getElementById("auto-survey-mobile-overlay");
+  if (previousOverlay) previousOverlay.remove();
 
   const isTopFrame = window === window.top;
   let customer = null;
