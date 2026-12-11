@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Auto Survey Assistant",
-  "version": "1.0.7",
-  "description": "Mengotomatisasi Google Forms dan memverifikasi unggahan foto melalui nama file yang tampil pada formulir.",
+  "version": "1.0.8",
+  "description": "Mengotomatisasi Google Forms, memverifikasi foto, dan melanjutkan customer pada tab formulir yang sama.",
   "permissions": [
     "storage",
     "tabs",
