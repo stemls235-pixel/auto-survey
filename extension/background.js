@@ -87,7 +87,7 @@ async function markSubmittedInWorkspace(code) {
     customer.status = "Terkirim";
     customer.submittedAt = new Date().toLocaleString("id-ID");
   }
-  const next = (saved.customers || []).find(c => c.status !== "Terkirim");
+  const next = (saved.customers || []).find(c => c.status !== "Terkirim" && c.status !== "Perlu dicek");
   saved.selectedCode = next ? next.code : code;
   store.put(saved, "main");
   await new Promise((resolve, reject) => {

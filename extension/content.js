@@ -168,7 +168,7 @@
       await new Promise(resolve => setTimeout(resolve, 700));
       const bodyText = document.body ? document.body.innerText : "";
       if (bodyText.includes(photo.name)) return true;
-      if (input.files && input.files.length && Date.now() - started > 5000) return true;
+      if (input.files && input.files.length && Date.now() - started > 9000 && !/uploading|mengunggah|mengupload/i.test(bodyText)) return true;
     }
     throw new Error("Google belum mengonfirmasi upload " + photo.name + ". Periksa koneksi atau upload manual.");
   }

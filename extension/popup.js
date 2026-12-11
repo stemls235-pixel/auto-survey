@@ -46,7 +46,7 @@ async function refreshView() {
   const run = data.run;
   $("customers").textContent = workspace ? workspace.customers.length : "—";
   $("photos").textContent = workspace ? workspace.photoCount : "—";
-  $("pending").textContent = workspace ? workspace.customers.filter(c => c.status !== "Terkirim").length : "—";
+  $("pending").textContent = workspace ? workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek").length : "—";
   $("startBtn").disabled = !workspace || !workspace.customers.length || !workspace.photoCount || !!(run && run.active);
   $("pauseBtn").disabled = !(run && run.active);
   if (run && run.statusText) {
@@ -88,7 +88,7 @@ $("startBtn").addEventListener("click", async () => {
     const data = await chrome.storage.local.get("workspace");
     const workspace = data.workspace;
     if (!workspace) throw new Error("Ambil data Auto Survey terlebih dahulu.");
-    const queue = workspace.customers.filter(c => c.status !== "Terkirim");
+    const queue = workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek");
     if (!queue.length) throw new Error("Semua customer sudah berstatus terkirim.");
     const yes = confirm(
       "Mulai otomatis untuk " + queue.length + " customer?\n\n" +
