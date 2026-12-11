@@ -118,22 +118,50 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "START_AUTOMATION") {
       const queue = Array.isArray(message.queue) ? message.queue.filter(c => c && c.link && c.code) : [];
       if (!queue.length) return { ok: false, error: "Antrean customer kosong." };
+      const existing = await getRun();
+      if (existing && existing.active) return { ok: false, error: "Masih ada antrean otomatis yang aktif. Jeda atau selesaikan antrean tersebut dahulu." };
+
+      const sourceTabId = Number(message.sourceTabId);
+      if (!Number.isInteger(sourceTabId)) return { ok: false, error: "Tab sumber Auto Survey tidak valid. Sinkronkan ulang data." };
+      const sourceTab = await chrome.tabs.get(sourceTabId).catch(() => null);
+      if (!sourceTab || !String(sourceTab.url || "").startsWith("https://stemls235-pixel.github.io/auto-survey/")) {
+        return { ok: false, error: "Tab sumber Auto Survey sudah tidak tersedia. Buka kembali aplikasi dan tekan AMBIL DATA AUTO SURVEY." };
+      }
+
+      let firstUrl;
+      try {
+        firstUrl = new URL(String(queue[0].link));
+      } catch (_) {
+        return { ok: false, error: "Link Google Form customer pertama tidak valid." };
+      }
+      if (firstUrl.hostname !== "docs.google.com" || !firstUrl.pathname.startsWith("/forms/")) {
+        return { ok: false, error: "Link customer pertama bukan link Google Forms yang didukung: " + firstUrl.hostname };
+      }
+
       const run = {
         active: true,
         queue,
         index: 0,
-        sourceTabId: message.sourceTabId,
+        sourceTabId,
         formTabId: null,
-        currentCode: queue[0].code,
+        currentCode: String(queue[0].code),
         autoSubmit: true,
-        statusText: "Membuka customer " + queue[0].code + " (1/" + queue.length + ")",
+        statusText: "Menyiapkan Google Form customer " + queue[0].code + " (1/" + queue.length + ")…",
         startedAt: Date.now()
       };
       await saveRun(run);
-      const tab = await chrome.tabs.create({ url: queue[0].link, active: true });
-      run.formTabId = tab.id;
-      await saveRun(run);
-      return { ok: true };
+      try {
+        const tab = await chrome.tabs.create({ url: firstUrl.href, active: true });
+        run.formTabId = tab.id;
+        run.statusText = "Google Form customer " + queue[0].code + " dibuka. Menunggu halaman siap…";
+        await saveRun(run);
+        return { ok: true, formTabId: tab.id };
+      } catch (error) {
+        run.active = false;
+        run.statusText = "Gagal membuka Google Form: " + (error.message || String(error));
+        await saveRun(run);
+        return { ok: false, error: run.statusText };
+      }
     }
 
     if (message.type === "GET_STATUS") {

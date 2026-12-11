@@ -1,5 +1,8 @@
 const $ = (id) => document.getElementById(id);
 
+let cachedWorkspace = null;
+let confirmAllPending = false;
+
 async function findSourceTab() {
   const active = await chrome.tabs.query({ active: true, currentWindow: true });
   if (active[0] && /^https:\/\/stemls235-pixel\.github\.io\/auto-survey\//.test(active[0].url || "")) {
@@ -61,38 +64,42 @@ async function readWorkspaceFromPage() {
     ok: true,
     customers,
     photoCount: photos.length,
-    matchedCodes: Array.from(matchedCodes),
+    matchedCodes,
     excelName: saved.excelName || "",
     archiveName: saved.archiveName || "",
     selectedCode: saved.selectedCode || null
   };
 }
 
+function setStatus(message, kind) {
+  $("status").textContent = message;
+  $("status").className = kind || "";
+}
+
 async function refreshView() {
   const data = await chrome.storage.local.get(["workspace", "run"]);
   const workspace = data.workspace;
   const run = data.run;
+  cachedWorkspace = workspace || null;
   $("customers").textContent = workspace ? workspace.customers.length : "—";
   $("photos").textContent = workspace ? workspace.photoCount : "—";
   $("pending").textContent = workspace ? workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek").length : "—";
   $("startBtn").disabled = !workspace || !workspace.customers.length || !workspace.photoCount || !!(run && run.active);
   $("testBtn").disabled = !workspace || !workspace.matchedCodes || !workspace.matchedCodes.length || !!(run && run.active);
   $("pauseBtn").disabled = !(run && run.active);
+  $("startBtn").textContent = confirmAllPending ? "TEKAN LAGI UNTUK MULAI SEMUA" : "MULAI SEMUA CUSTOMER";
   if (run && run.statusText) {
-    $("status").textContent = run.statusText;
-    $("status").className = run.active ? "good" : "";
+    setStatus(run.statusText, run.active ? "good" : "");
   } else if (workspace) {
-    $("status").textContent = "Data siap. " + workspace.customers.length + " customer dan " + workspace.photoCount + " foto tersedia.";
-    $("status").className = "good";
+    setStatus("Data siap. " + workspace.customers.length + " customer dan " + workspace.photoCount + " foto tersedia.", "good");
   }
 }
 
 $("syncBtn").addEventListener("click", async () => {
-  $("status").textContent = "Membaca database lokal Auto Survey…";
-  $("status").className = "";
+  setStatus("Membaca database lokal Auto Survey…", "");
   try {
     const tab = await findSourceTab();
-    if (!tab) throw new Error("Tab Auto Survey tidak ditemukan. Buka https://stemls235-pixel.github.io/auto-survey/ di Vivaldi dan impor file terlebih dahulu.");
+    if (!tab) throw new Error("Tab Auto Survey tidak ditemukan. Buka situs Auto Survey di Vivaldi dan impor file terlebih dahulu.");
     const results = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       world: "MAIN",
@@ -102,78 +109,90 @@ $("syncBtn").addEventListener("click", async () => {
     if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Gagal membaca data Auto Survey.");
     if (!result.customers.length) throw new Error("Tidak ada customer dengan link Google Form.");
     if (!result.photoCount) throw new Error("Arsip foto belum diimpor atau tidak berisi foto.");
-    await chrome.storage.local.set({ workspace: { ...result, sourceTabId: tab.id, syncedAt: Date.now() } });
-    $("status").textContent = "Berhasil mengambil " + result.customers.length + " customer dan " + result.photoCount + " foto dari tab Auto Survey.";
-    $("status").className = "good";
+    cachedWorkspace = { ...result, sourceTabId: tab.id, syncedAt: Date.now() };
+    await chrome.storage.local.set({ workspace: cachedWorkspace });
     await refreshView();
+    setStatus("Berhasil mengambil " + result.customers.length + " customer dan " + result.photoCount + " foto.", "good");
   } catch (error) {
-    $("status").textContent = error.message || String(error);
-    $("status").className = "error";
+    setStatus(error.message || String(error), "error");
   }
 });
 
-async function startQueue(queue, label) {
-  const data = await chrome.storage.local.get("workspace");
-  const workspace = data.workspace;
-  if (!workspace) throw new Error("Ambil data Auto Survey terlebih dahulu.");
-  if (!queue.length) throw new Error("Tidak ada customer yang memenuhi syarat.");
-  const yes = confirm(
-    "Mulai " + label + " untuk " + queue.length + " customer?\n\n" +
-    "Ekstensi akan membuka link prefilled, melewati halaman yang sudah terisi, mengunggah foto yang cocok, lalu menekan Kirim setelah semua pemeriksaan lolos.\n\n" +
-    "Jika ada jawaban wajib yang kosong atau foto tidak cocok, proses akan berhenti. Pastikan data Excel dan foto benar."
-  );
-  if (!yes) return;
-  $("status").textContent = "Menyiapkan antrean otomatis…";
-  const result = await chrome.runtime.sendMessage({
+/* Kirim pesan ke background secara langsung dari klik pengguna.
+   Jangan gunakan window.confirm() di popup Android: dialog sistem dapat menutup popup
+   sebelum antrean sempat dikirim ke service worker. */
+function launchQueue(queue, label) {
+  if (!cachedWorkspace) {
+    setStatus("Tekan AMBIL DATA AUTO SURVEY terlebih dahulu.", "error");
+    return;
+  }
+  if (!queue.length) {
+    setStatus("Tidak ada customer yang memenuhi syarat untuk diproses.", "error");
+    return;
+  }
+
+  setStatus("Mengirim perintah untuk membuka Google Form customer " + queue[0].code + "…", "good");
+  const message = {
     type: "START_AUTOMATION",
     queue,
-    sourceTabId: workspace.sourceTabId
+    sourceTabId: cachedWorkspace.sourceTabId
+  };
+
+  chrome.runtime.sendMessage(message).then(async result => {
+    if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Background tidak dapat memulai antrean.");
+    setStatus("Google Form dibuka untuk " + queue[0].code + ". Ikuti status pada tab formulir.", "good");
+    confirmAllPending = false;
+    await refreshView();
+  }).catch(error => {
+    setStatus("Gagal memulai " + label + ": " + (error.message || String(error)), "error");
   });
-  if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Tidak dapat memulai otomatisasi.");
-  $("status").textContent = "Otomatisasi dimulai. Form customer pertama sedang dibuka.";
-  $("status").className = "good";
-  await refreshView();
 }
 
-$("testBtn").addEventListener("click", async () => {
-  try {
-    const data = await chrome.storage.local.get("workspace");
-    const workspace = data.workspace;
-    if (!workspace) throw new Error("Ambil data Auto Survey terlebih dahulu.");
-    const matched = new Set(workspace.matchedCodes || []);
-    const customer = workspace.customers.find(c => c.status !== "Terkirim" && c.status !== "Perlu dicek" && matched.has(c.code));
-    if (!customer) throw new Error("Tidak ada customer pending yang memiliki foto cocok.");
-    await startQueue([customer], "uji satu customer (" + customer.code + ")");
-  } catch (error) {
-    $("status").textContent = error.message || String(error);
-    $("status").className = "error";
+$("testBtn").addEventListener("click", () => {
+  const workspace = cachedWorkspace;
+  if (!workspace) {
+    setStatus("Ambil data Auto Survey terlebih dahulu.", "error");
+    return;
   }
+  const matched = new Set(workspace.matchedCodes || []);
+  const customer = workspace.customers.find(c =>
+    c.status !== "Terkirim" &&
+    c.status !== "Perlu dicek" &&
+    matched.has(c.code)
+  );
+  if (!customer) {
+    setStatus("Tidak ada customer pending dengan foto yang cocok. Periksa status customer dan pencocokan foto.", "error");
+    return;
+  }
+  launchQueue([customer], "uji satu customer");
 });
 
-$("startBtn").addEventListener("click", async () => {
-  try {
-    const data = await chrome.storage.local.get("workspace");
-    const workspace = data.workspace;
-    if (!workspace) throw new Error("Ambil data Auto Survey terlebih dahulu.");
-    const queue = workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek");
-    await startQueue(queue, "otomatisasi semua customer");
-  } catch (error) {
-    $("status").textContent = error.message || String(error);
-    $("status").className = "error";
+$("startBtn").addEventListener("click", () => {
+  const workspace = cachedWorkspace;
+  if (!workspace) {
+    setStatus("Ambil data Auto Survey terlebih dahulu.", "error");
+    return;
   }
+  const queue = workspace.customers.filter(c => c.status !== "Terkirim" && c.status !== "Perlu dicek");
+  if (!confirmAllPending) {
+    confirmAllPending = true;
+    $("startBtn").textContent = "TEKAN LAGI UNTUK MULAI SEMUA";
+    setStatus("Periksa antrean. Tekan tombol sekali lagi hanya jika benar-benar ingin memproses semua customer.", "");
+    return;
+  }
+  launchQueue(queue, "semua customer");
 });
 
-$("pauseBtn").addEventListener("click", async () => {
-  await chrome.runtime.sendMessage({ type: "PAUSE_AUTOMATION" });
-  $("status").textContent = "Antrean otomatis dijeda.";
-  await refreshView();
+$("pauseBtn").addEventListener("click", () => {
+  chrome.runtime.sendMessage({ type: "PAUSE_AUTOMATION" }).then(() => {
+    setStatus("Antrean otomatis dijeda.", "");
+    refreshView();
+  }).catch(error => setStatus(error.message || String(error), "error"));
 });
 
 (async () => {
   await refreshView();
-  const run = await chrome.runtime.sendMessage({ type: "GET_STATUS" });
-  if (run && run.statusText) {
-    $("status").textContent = run.statusText;
-    $("status").className = run.active ? "good" : "";
-  }
+  chrome.runtime.sendMessage({ type: "GET_STATUS" }).then(run => {
+    if (run && run.statusText) setStatus(run.statusText, run.active ? "good" : "");
+  }).catch(() => {});
 })();
