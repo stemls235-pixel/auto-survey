@@ -13,6 +13,8 @@
   let lastActionAt = 0;
   let waitingSince = 0;
   let uploadWaitStarted = 0;
+  let uploadDialogStartedAt = 0;
+  let activeUploadRole = null;
   let frameScanStartedAt = 0;
   let frameRoleHint = null;
   const attached = new WeakSet();
@@ -190,26 +192,74 @@
     return null;
   }
 
+  function findUploadTrigger(card) {
+    const candidates = Array.from(card.querySelectorAll('[role="button"],button,input[type="button"]'));
+    return candidates.find(element => {
+      if (!visible(element)) return false;
+      const text = normalize(element.innerText || element.getAttribute("aria-label") || element.value || "");
+      return /^(tambahkan file|add file)$/i.test(text);
+    }) || null;
+  }
+
+  function clickPickerUploadTabIfPresent() {
+    const candidates = Array.from(document.querySelectorAll('[role="tab"],[role="button"],button'));
+    const tab = candidates.find(element => {
+      if (!visible(element) || element.dataset.autoSurveyUploadTabClicked === "1") return false;
+      const text = normalize(element.innerText || element.getAttribute("aria-label") || "");
+      return /^(upload|unggah)$/i.test(text);
+    });
+    if (!tab) return false;
+    tab.dataset.autoSurveyUploadTabClicked = "1";
+    tab.click();
+    return true;
+  }
+
   function broadcastUploadRoleHints() {
-    const hints = isTopFrame
-      ? visiblePhotoUploadCards().map(card => roleFromQuestion(card.innerText || card.textContent || "")).filter(Boolean)
-      : (frameRoleHint ? [frameRoleHint] : []);
-    if (!hints.length) return;
-    const frames = isTopFrame
-      ? visiblePhotoUploadCards().flatMap(card => {
-          const role = roleFromQuestion(card.innerText || card.textContent || "");
-          return role ? Array.from(card.querySelectorAll("iframe")).map(frame => ({ frame, role })) : [];
-        })
-      : Array.from(document.querySelectorAll("iframe")).map(frame => ({ frame, role: frameRoleHint }));
-    for (const item of frames) {
+    if (isTopFrame) {
+      const cards = visiblePhotoUploadCards();
+      const frames = Array.from(document.querySelectorAll("iframe"));
+      for (const frame of frames) {
+        const card = frame.closest(".Qr7Oae");
+        const cardRole = card ? roleFromQuestion(card.innerText || card.textContent || "") : null;
+        const role = activeUploadRole || cardRole;
+        if (!role) continue;
+        try {
+          frame.contentWindow.postMessage({
+            type: "AUTO_SURVEY_UPLOAD_ROLE",
+            role,
+            customerCode: customer ? String(customer.code) : ""
+          }, "*");
+        } catch (_) {}
+      }
+      return;
+    }
+    if (!frameRoleHint) return;
+    for (const frame of document.querySelectorAll("iframe")) {
       try {
-        item.frame.contentWindow.postMessage({
+        frame.contentWindow.postMessage({
           type: "AUTO_SURVEY_UPLOAD_ROLE",
-          role: item.role,
+          role: frameRoleHint,
           customerCode: customer ? String(customer.code) : ""
         }, "*");
       } catch (_) {}
     }
+  }
+
+  function openNextPhotoUpload(cards) {
+    if (!isTopFrame || activeUploadRole) return false;
+    for (const card of cards) {
+      const role = roleFromQuestion(card.innerText || card.textContent || "");
+      if (!role || frameUploadedRoles.has(role)) continue;
+      const trigger = findUploadTrigger(card);
+      if (!trigger) continue;
+      activeUploadRole = role;
+      uploadDialogStartedAt = Date.now();
+      uploadWaitStarted = uploadDialogStartedAt;
+      setStatus("Membuka pemilih file untuk Foto " + (role === "inner" ? "Dalam" : "Luar") + " secara otomatis…");
+      trigger.click();
+      return true;
+    }
+    return false;
   }
 
   function frameLabelText() {
@@ -280,7 +330,10 @@
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     attached.add(input);
-    if (isTopFrame) frameUploadedRoles.add(role);
+    if (isTopFrame) {
+      frameUploadedRoles.add(role);
+      if (activeUploadRole === role) activeUploadRole = null;
+    }
     setStatus("Foto " + (role === "outer" ? "luar" : "dalam") + " dipasang: " + photo.name + ". Menunggu upload Google…");
     const started = Date.now();
     while (Date.now() - started < 20000) {
@@ -314,7 +367,7 @@
         document.body ? document.body.innerText : "",
         frameLabelText()
       ].join(" ");
-      let role = roleFromQuestion(labels) || frameRoleHint;
+      let role = roleFromQuestion(labels) || frameRoleHint || (isTopFrame ? activeUploadRole : null);
       if (!role && cards.length === inputs.length && cards[i]) {
         role = roleFromQuestion(cards[i].innerText || cards[i].textContent || "");
       }
@@ -352,6 +405,8 @@
       const inputs = visibleFileInputs();
       if (inputs.length) {
         await handleUploads();
+      } else if (frameRoleHint) {
+        clickPickerUploadTabIfPresent();
       }
     } catch (error) {
       active = false;
@@ -390,17 +445,32 @@
         const neededRoles = uploadCards.map(card => roleFromQuestion(card.innerText || card.textContent || "")).filter(Boolean);
         const allUploaded = neededRoles.length > 0 && neededRoles.every(role => frameUploadedRoles.has(role));
         if (!allUploaded) {
+          if (!activeUploadRole) {
+            const opened = openNextPhotoUpload(uploadCards);
+            if (opened) {
+              busy = false;
+              schedule(1200);
+              return;
+            }
+          }
           uploadWaitStarted = uploadWaitStarted || Date.now();
-          setStatus("Mencari kolom upload dan memasangkan foto otomatis…");
-          if (Date.now() - uploadWaitStarted < 45000) {
+          const elapsed = uploadDialogStartedAt ? Date.now() - uploadDialogStartedAt : Date.now() - uploadWaitStarted;
+          if (activeUploadRole) {
+            setStatus("Pemilih file Foto " + (activeUploadRole === "inner" ? "Dalam" : "Luar") + " dibuka. Mencari input upload untuk memasang foto otomatis…");
+          } else {
+            setStatus("Mencari kolom upload dan memasangkan foto otomatis…");
+          }
+          if (elapsed < 60000) {
             busy = false;
             schedule(1000);
             return;
           }
-          pause("Kolom foto ditemukan, tetapi input upload tidak dapat dijangkau oleh ekstensi di halaman utama maupun frame. Browser mungkin membatasi akses upload otomatis.");
+          pause("Tombol Tambahkan file sudah dibuka, tetapi browser/Google Forms tidak mengekspos input file yang dapat diisi otomatis. Upload manual masih diperlukan pada halaman ini.");
           return;
         }
         uploadWaitStarted = 0;
+        uploadDialogStartedAt = 0;
+        activeUploadRole = null;
       }
 
       const errors = validationErrors();
@@ -448,7 +518,7 @@
   }
 
   window.addEventListener("message", event => {
-    if (isTopFrame || event.source !== window.parent || !event.data || event.data.type !== "AUTO_SURVEY_UPLOAD_ROLE") return;
+    if (isTopFrame || (event.source !== window.parent && event.source !== window.top) || !event.data || event.data.type !== "AUTO_SURVEY_UPLOAD_ROLE") return;
     if (!["outer", "inner"].includes(event.data.role)) return;
     if (event.data.customerCode && customer && String(event.data.customerCode) !== String(customer.code)) return;
     frameRoleHint = event.data.role;
@@ -466,6 +536,8 @@
       lastActionAt = 0;
       waitingSince = 0;
       uploadWaitStarted = 0;
+      uploadDialogStartedAt = 0;
+      activeUploadRole = null;
       frameUploadedRoles.clear();
       frameScanStartedAt = Date.now();
       if (isTopFrame) {
@@ -491,6 +563,7 @@
     } else if (message.type === "FRAME_UPLOAD_STATUS" && isTopFrame) {
       if (message.status === "done" && ["outer", "inner"].includes(message.role)) {
         frameUploadedRoles.add(message.role);
+        if (activeUploadRole === message.role) activeUploadRole = null;
         setStatus("Foto " + (message.role === "outer" ? "luar" : "dalam") + " berhasil dipasang otomatis. Memeriksa kolom lainnya…");
         schedule(300);
       } else if (message.status === "error") {
