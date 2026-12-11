@@ -15,6 +15,7 @@
   let uploadWaitStarted = 0;
   let uploadDialogStartedAt = 0;
   let activeUploadRole = null;
+  let pendingUpload = null;
   let frameScanStartedAt = 0;
   let frameRoleHint = null;
   const attached = new WeakSet();
@@ -192,6 +193,58 @@
     return null;
   }
 
+  function findPhotoCard(role) {
+    return visiblePhotoUploadCards().find(card =>
+      roleFromQuestion(card.innerText || card.textContent || "") === role
+    ) || null;
+  }
+
+  function photoChipVisible(role, filename) {
+    if (!filename) return false;
+    const card = findPhotoCard(role);
+    return !!card && (card.innerText || card.textContent || "").includes(filename);
+  }
+
+  async function reconcileExistingPhotoUploads() {
+    if (!isTopFrame || !customer) return;
+    for (const role of ["inner", "outer"]) {
+      if (frameUploadedRoles.has(role)) continue;
+      const card = findPhotoCard(role);
+      if (!card) continue;
+      const photo = await getPhoto(role).catch(() => null);
+      if (photo && photo.name && (card.innerText || card.textContent || "").includes(photo.name)) {
+        frameUploadedRoles.add(role);
+        if (activeUploadRole === role) activeUploadRole = null;
+        if (pendingUpload && pendingUpload.role === role) pendingUpload = null;
+        setStatus("Foto " + (role === "inner" ? "Dalam" : "Luar") + " sudah terdeteksi di Google Form: " + photo.name + ".");
+      }
+    }
+  }
+
+  function checkPendingUpload() {
+    if (!pendingUpload) return true;
+    if (photoChipVisible(pendingUpload.role, pendingUpload.name)) {
+      const role = pendingUpload.role;
+      const name = pendingUpload.name;
+      frameUploadedRoles.add(role);
+      if (activeUploadRole === role) activeUploadRole = null;
+      pendingUpload = null;
+      uploadDialogStartedAt = 0;
+      uploadWaitStarted = 0;
+      setStatus("Google Form mengonfirmasi Foto " + (role === "inner" ? "Dalam" : "Luar") + ": " + name + ". Memproses foto berikutnya…");
+      return true;
+    }
+    if (Date.now() - pendingUpload.startedAt > 60000) {
+      const role = pendingUpload.role;
+      const name = pendingUpload.name;
+      pendingUpload = null;
+      pause("File " + name + " sudah dipilih, tetapi nama file belum muncul pada kolom Foto " + (role === "inner" ? "Dalam" : "Luar") + ". Google belum mengonfirmasi unggahan.");
+      return false;
+    }
+    setStatus("File " + pendingUpload.name + " sudah dipilih. Menunggu Google menampilkan konfirmasi di kolom Foto " + (pendingUpload.role === "inner" ? "Dalam" : "Luar") + "…");
+    return false;
+  }
+
   function findUploadTrigger(card) {
     const candidates = Array.from(card.querySelectorAll('[role="button"],button,input[type="button"]'));
     return candidates.find(element => {
@@ -330,25 +383,25 @@
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     attached.add(input);
-    if (isTopFrame) {
-      frameUploadedRoles.add(role);
-      if (activeUploadRole === role) activeUploadRole = null;
+    setStatus("Foto " + (role === "outer" ? "luar" : "dalam") + " dipilih: " + photo.name + ". Menunggu konfirmasi Google…");
+
+    // The file input can live in Google's Drive picker frame while the
+    // uploaded filename chip is rendered in the parent Google Form frame.
+    if (!isTopFrame) {
+      sendFrameUploadStatus("selected", role, photo.name);
+      return true;
     }
-    setStatus("Foto " + (role === "outer" ? "luar" : "dalam") + " dipasang: " + photo.name + ". Menunggu upload Google…");
+
     const started = Date.now();
-    while (Date.now() - started < 20000) {
+    while (Date.now() - started < 45000) {
       await new Promise(resolve => setTimeout(resolve, 700));
-      const bodyText = document.body ? document.body.innerText : "";
-      if (bodyText.includes(photo.name)) {
-        if (!isTopFrame) sendFrameUploadStatus("done", role, photo.name);
-        return true;
-      }
-      if (input.files && input.files.length && Date.now() - started > 9000 && !/uploading|mengunggah|mengupload/i.test(bodyText)) {
-        if (!isTopFrame) sendFrameUploadStatus("done", role, photo.name);
+      if (photoChipVisible(role, photo.name)) {
+        frameUploadedRoles.add(role);
+        if (activeUploadRole === role) activeUploadRole = null;
         return true;
       }
     }
-    throw new Error("Google belum mengonfirmasi upload " + photo.name + ". Periksa koneksi atau status unggahan.");
+    throw new Error("File " + photo.name + " sudah dipilih, tetapi nama file belum muncul pada kolom Foto " + (role === "inner" ? "Dalam" : "Luar") + ". Google belum mengonfirmasi unggahan.");
   }
 
   async function handleUploads() {
@@ -431,6 +484,13 @@
         active = false;
         setStatus("Konfirmasi Google terdeteksi. Menyimpan status terkirim…");
         await chrome.runtime.sendMessage({ type: "FORM_SUBMITTED", code: String(customer.code) });
+        return;
+      }
+
+      await reconcileExistingPhotoUploads();
+      if (!checkPendingUpload()) {
+        busy = false;
+        schedule(900);
         return;
       }
 
@@ -540,6 +600,7 @@
       uploadWaitStarted = 0;
       uploadDialogStartedAt = 0;
       activeUploadRole = null;
+      pendingUpload = null;
       frameUploadedRoles.clear();
       frameScanStartedAt = Date.now();
       if (isTopFrame) {
@@ -563,7 +624,15 @@
         scheduleFrameScan(300);
       }
     } else if (message.type === "FRAME_UPLOAD_STATUS" && isTopFrame) {
-      if (message.status === "done" && ["outer", "inner"].includes(message.role)) {
+      if (message.status === "selected" && ["outer", "inner"].includes(message.role)) {
+        pendingUpload = {
+          role: message.role,
+          name: message.detail || "",
+          startedAt: Date.now()
+        };
+        setStatus("Foto " + (message.role === "inner" ? "Dalam" : "Luar") + " dipilih oleh pemilih Google. Menunggu nama file muncul pada formulir…");
+        schedule(300);
+      } else if (message.status === "done" && ["outer", "inner"].includes(message.role)) {
         frameUploadedRoles.add(message.role);
         if (activeUploadRole === message.role) activeUploadRole = null;
         setStatus("Foto " + (message.role === "outer" ? "luar" : "dalam") + " berhasil dipasang otomatis. Memeriksa kolom lainnya…");
