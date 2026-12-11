@@ -190,20 +190,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (message.type === "CONTENT_READY") {
       const run = await getRun();
-      if (run && run.active && sender.tab && sender.tab.id === run.formTabId) {
+      if (run && run.active && sender.tab) {
         const customer = run.queue[run.index];
-        if (customer) {
-          chrome.tabs.sendMessage(run.formTabId, {
+        let matchesCurrentForm = false;
+        try {
+          const expected = new URL(String(customer && customer.link || ""));
+          const actual = new URL(String(sender.tab.url || ""));
+          matchesCurrentForm =
+            expected.hostname === "docs.google.com" &&
+            expected.pathname.startsWith("/forms/") &&
+            actual.hostname === expected.hostname &&
+            actual.pathname === expected.pathname;
+        } catch (_) {}
+
+        // On some mobile Chromium browsers the content-script tab ID can be
+        // reported after the tab-create response. Match the active queue URL
+        // as a safe fallback instead of leaving the form stuck at "waiting".
+        if (customer && (sender.tab.id === run.formTabId || matchesCurrentForm)) {
+          if (sender.tab.id !== run.formTabId) {
+            run.formTabId = sender.tab.id;
+            run.statusText = "Terhubung ke Google Form customer " + customer.code + ".";
+            await saveRun(run);
+          }
+          chrome.tabs.sendMessage(sender.tab.id, {
             type: "START_CUSTOMER",
             customer,
             index: run.index,
             total: run.queue.length,
             autoSubmit: run.autoSubmit
-          }).catch(() => {});
+          }).catch(error => console.warn("Gagal mengirim START_CUSTOMER:", error));
           return { ok: true, started: true };
         }
+        if (matchesCurrentForm || !run.formTabId) return { ok: true, waiting: true };
       }
-      if (run && run.active && sender.tab && !run.formTabId) return { ok: true, waiting: true };
       return { ok: true, started: false, waiting: false };
     }
 
