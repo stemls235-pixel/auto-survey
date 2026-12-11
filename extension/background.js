@@ -45,7 +45,7 @@ async function readPhotoFromWorkspace(code, role, extraIndex = 0, category = "")
       .replace(/^[\s_-]+/, "")
       .replace(/[\s_-]+/g, "")
       .toUpperCase();
-    const match = tail.match(/^([CFX])\d*$/);
+    const match = tail.match(/^(FF|[CFX])\d*$/);
     return match ? match[1] : "";
   }
 
@@ -64,7 +64,7 @@ async function readPhotoFromWorkspace(code, role, extraIndex = 0, category = "")
       .split(/[^a-z0-9]+/)
       .filter(Boolean);
 
-    const categoryExtra = suffix === "C" ? "chiller" : suffix === "F" ? "freezer" : "";
+    const categoryExtra = suffix === "C" ? "chiller" : suffix === "F" ? "freezer" : suffix === "FF" ? "freezerInside" : "";
     const genericExtra = tokens.some(t =>
       ["xx", "extra", "tambahan", "additional", "other"].includes(t) || /^x{2,}$/.test(t)
     );
@@ -75,12 +75,13 @@ async function readPhotoFromWorkspace(code, role, extraIndex = 0, category = "")
       tokens.some(t => ["luar", "depan", "front", "outer", "exterior"].includes(t));
 
     if (!map.has(found)) {
-      map.set(found, { outer: null, inner: null, extras: [], chiller: [], freezer: [] });
+      map.set(found, { outer: null, inner: null, extras: [], chiller: [], freezer: [], freezerInside: [] });
     }
     const entry = map.get(found);
 
     if (categoryExtra === "chiller") entry.chiller.push(photo);
     else if (categoryExtra === "freezer") entry.freezer.push(photo);
+    else if (categoryExtra === "freezerInside") entry.freezerInside.push(photo);
     else if (genericExtra) entry.extras.push(photo);
     else if (inner) {
       if (!entry.inner) entry.inner = photo;
@@ -98,22 +99,41 @@ async function readPhotoFromWorkspace(code, role, extraIndex = 0, category = "")
 
   let photo = null;
   if (role === "extra") {
-    // Urutan foto tambahan: suffix kategori (C/F), lalu foto X (dalam),
-    // kemudian foto utama berkode customer tanpa suffix. Freezer meminta dua foto.
-    const categoryPhotos = category === "freezer" ? entry.freezer : category === "chiller" ? entry.chiller : [];
-    const candidates = [
-      ...categoryPhotos,
-      ...(entry.inner ? [entry.inner] : []),
-      ...(entry.outer ? [entry.outer] : [])
-    ];
-    photo = candidates[Number(extraIndex) || 0] || null;
+    let candidates = [];
+    if (category === "freezer") {
+      // Foto Freezer pertama: F -> X -> kode customer.
+      // Foto isi dalam Freezer kedua: FF -> F -> X -> kode customer.
+      // Jika hanya satu foto tersedia, gunakan kembali foto fallback yang sama.
+      candidates = Number(extraIndex) > 0
+        ? [
+            ...entry.freezerInside,
+            ...entry.freezer,
+            ...(entry.inner ? [entry.inner] : []),
+            ...(entry.outer ? [entry.outer] : [])
+          ]
+        : [
+            ...entry.freezer,
+            ...(entry.inner ? [entry.inner] : []),
+            ...(entry.outer ? [entry.outer] : [])
+          ];
+    } else {
+      // Chiller: C -> X -> kode customer.
+      const categoryPhotos = category === "chiller" ? entry.chiller : [];
+      candidates = [
+        ...categoryPhotos,
+        ...(entry.inner ? [entry.inner] : []),
+        ...(entry.outer ? [entry.outer] : [])
+      ];
+    }
+    photo = candidates[0] || null;
     if (!photo || !photo.blob) {
       return {
         ok: false,
         error: "Foto tambahan ke-" + (Number(extraIndex || 0) + 1) +
           " untuk " + (category || "customer") + " " + code +
-          " tidak ditemukan. Urutan pencarian: suffix " +
-          (category === "freezer" ? "F" : "C") + ", lalu X, lalu kode customer."
+          " tidak ditemukan. Urutan pencarian: " +
+          (category === "freezer" && Number(extraIndex) > 0 ? "FF, F, X, lalu kode customer." :
+           category === "freezer" ? "F, X, lalu kode customer." : "C, X, lalu kode customer.")
       };
     }
   } else {
