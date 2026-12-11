@@ -172,9 +172,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             total: run.queue.length,
             autoSubmit: run.autoSubmit
           }).catch(() => {});
+          return { ok: true, started: true };
         }
       }
-      return { ok: true };
+      if (run && run.active && sender.tab && !run.formTabId) return { ok: true, waiting: true };
+      return { ok: true, started: false, waiting: false };
     }
 
     if (message.type === "GET_PHOTO") {
@@ -214,6 +216,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const current = run.queue[run.index];
       if (!current || String(current.code) !== String(message.code)) return { ok: false, error: "Kode customer tidak sesuai antrean." };
       await updatePwaStatus(run.sourceTabId, current.code);
+      const workspaceData = await chrome.storage.local.get("workspace");
+      if (workspaceData.workspace) {
+        const savedWorkspace = workspaceData.workspace;
+        const savedCustomer = (savedWorkspace.customers || []).find(c => String(c.code) === String(current.code));
+        if (savedCustomer) savedCustomer.status = "Terkirim";
+        await chrome.storage.local.set({ workspace: savedWorkspace });
+      }
       run.index += 1;
       if (run.index >= run.queue.length) {
         run.active = false;

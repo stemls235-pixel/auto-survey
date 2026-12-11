@@ -213,14 +213,24 @@
       const fileInputs = document.querySelectorAll('input[type="file"]');
       if (fileInputs.length) {
         await handleUploads();
-        busy = false;
-        if (active) schedule(1200);
-        return;
+        if (!active) return;
+        const remainingInputs = Array.from(document.querySelectorAll('input[type="file"]')).some(input => !attached.has(input));
+        if (remainingInputs) {
+          busy = false;
+          schedule(1200);
+          return;
+        }
       }
 
       const errors = validationErrors();
       if (errors.length) {
         pause("Google Form menemukan jawaban wajib yang belum terisi: " + errors.join(" | "));
+        return;
+      }
+
+      const bodyText = normalize(document.body ? document.body.innerText : "");
+      if (/tambahkan file|add file|upload file/.test(bodyText) && /foto|photo/.test(bodyText) && !document.querySelector('input[type="file"]')) {
+        pause("Halaman upload foto terdeteksi, tetapi browser tidak mengekspos input file. Unggah foto secara manual pada kolom yang sesuai, lalu tekan Lanjutkan.");
         return;
       }
 
@@ -296,5 +306,20 @@
   });
 
   buildOverlay();
-  chrome.runtime.sendMessage({ type: "CONTENT_READY" }).catch(() => {});
+  let readyAttempts = 0;
+  async function announceReady() {
+    try {
+      const response = await chrome.runtime.sendMessage({ type: "CONTENT_READY" });
+      if (response && response.waiting && readyAttempts < 20) {
+        readyAttempts += 1;
+        window.setTimeout(announceReady, 500);
+      }
+    } catch (error) {
+      if (readyAttempts < 20) {
+        readyAttempts += 1;
+        window.setTimeout(announceReady, 500);
+      }
+    }
+  }
+  announceReady();
 })();
