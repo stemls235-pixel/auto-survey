@@ -1,0 +1,247 @@
+const STATE_KEY = "run";
+
+async function getRun() {
+  const data = await chrome.storage.local.get(STATE_KEY);
+  return data[STATE_KEY] || null;
+}
+
+async function saveRun(run) {
+  await chrome.storage.local.set({ [STATE_KEY]: run });
+}
+
+async function readPhotoFromWorkspace(code, role) {
+  const request = indexedDB.open("auto-survey-local", 1);
+  const db = await new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const tx = db.transaction("workspace", "readonly");
+  const saved = await new Promise((resolve, reject) => {
+    const req = tx.objectStore("workspace").get("main");
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+  db.close();
+  if (!saved) return { ok: false, error: "Data Auto Survey tidak tersedia." };
+
+  const knownCodes = new Set((saved.customers || []).map(c => String(c.code || "")));
+  const map = new Map();
+  function findCode(text) {
+    const re = /(^|[^\d])(\d{8})(?!\d)/g;
+    let match;
+    while ((match = re.exec(String(text || ""))) !== null) {
+      if (knownCodes.has(match[2])) return match[2];
+    }
+    return null;
+  }
+  for (const photo of (saved.photos || [])) {
+    const pathname = String(photo.pathname || photo.name || "");
+    const filename = String(photo.name || pathname.split(/[\\/]/).pop() || "");
+    const found = findCode(filename) || findCode(pathname);
+    if (!found) continue;
+    const tokens = (filename + " " + pathname).split(found).join(" ").replace(/\.(jpe?g|png|webp|heic|bmp)(?=$|\s)/ig, " ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const extra = tokens.some(t => ["xx","extra","tambahan","additional","other"].includes(t) || /^x{2,}$/.test(t));
+    const inner = !extra && (tokens.some(t => ["dalam","inner","inside","interior","x"].includes(t)));
+    const outer = !extra && !inner && tokens.some(t => ["luar","depan","front","outer","exterior"].includes(t));
+    if (!map.has(found)) map.set(found, { outer: null, inner: null, extras: [] });
+    const entry = map.get(found);
+    if (extra) entry.extras.push(photo);
+    else if (inner) { if (!entry.inner) entry.inner = photo; else entry.extras.push(photo); }
+    else if (outer || !entry.outer) { if (!entry.outer) entry.outer = photo; else entry.extras.push(photo); }
+    else entry.extras.push(photo);
+  }
+  const entry = map.get(String(code));
+  if (!entry) return { ok: false, error: "Foto untuk customer " + code + " tidak ditemukan." };
+  const photo = role === "inner" ? (entry.inner || entry.outer) : (entry.outer || entry.inner);
+  if (!photo || !photo.blob) return { ok: false, error: "Foto " + role + " customer " + code + " tidak ditemukan." };
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error("Gagal membaca foto."));
+    reader.readAsDataURL(photo.blob);
+  });
+  return {
+    ok: true,
+    name: photo.name || (String(code) + (role === "inner" ? "_X.jpg" : ".jpg")),
+    type: photo.type || photo.blob.type || "image/jpeg",
+    dataUrl
+  };
+}
+
+async function markSubmittedInWorkspace(code) {
+  const request = indexedDB.open("auto-survey-local", 1);
+  const db = await new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const tx = db.transaction("workspace", "readwrite");
+  const store = tx.objectStore("workspace");
+  const saved = await new Promise((resolve, reject) => {
+    const req = store.get("main");
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+  if (!saved) { db.close(); return { ok: false }; }
+  const customer = (saved.customers || []).find(c => String(c.code) === String(code));
+  if (customer) {
+    customer.status = "Terkirim";
+    customer.submittedAt = new Date().toLocaleString("id-ID");
+  }
+  const next = (saved.customers || []).find(c => c.status !== "Terkirim");
+  saved.selectedCode = next ? next.code : code;
+  store.put(saved, "main");
+  await new Promise((resolve, reject) => {
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Gagal menyimpan status."));
+  });
+  db.close();
+  window.dispatchEvent(new Event("auto-survey-refresh"));
+  return { ok: true, nextCode: next ? next.code : null };
+}
+
+async function updatePwaStatus(sourceTabId, code) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: sourceTabId },
+      world: "MAIN",
+      func: markSubmittedInWorkspace,
+      args: [code]
+    });
+  } catch (error) {
+    console.warn("Tidak dapat memperbarui status PWA:", error);
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  (async () => {
+    if (message.type === "START_AUTOMATION") {
+      const queue = Array.isArray(message.queue) ? message.queue.filter(c => c && c.link && c.code) : [];
+      if (!queue.length) return { ok: false, error: "Antrean customer kosong." };
+      const run = {
+        active: true,
+        queue,
+        index: 0,
+        sourceTabId: message.sourceTabId,
+        formTabId: null,
+        currentCode: queue[0].code,
+        autoSubmit: true,
+        statusText: "Membuka customer " + queue[0].code + " (1/" + queue.length + ")",
+        startedAt: Date.now()
+      };
+      await saveRun(run);
+      const tab = await chrome.tabs.create({ url: queue[0].link, active: true });
+      run.formTabId = tab.id;
+      await saveRun(run);
+      return { ok: true };
+    }
+
+    if (message.type === "GET_STATUS") {
+      return (await getRun()) || { active: false, statusText: "Belum ada antrean." };
+    }
+
+    if (message.type === "PAUSE_AUTOMATION") {
+      const run = await getRun();
+      if (!run) return { ok: true };
+      run.active = false;
+      run.statusText = "Antrean otomatis dijeda.";
+      await saveRun(run);
+      if (run.formTabId) chrome.tabs.sendMessage(run.formTabId, { type: "PAUSE_AUTOMATION" }).catch(() => {});
+      return { ok: true };
+    }
+
+    if (message.type === "RESUME_AUTOMATION") {
+      const run = await getRun();
+      if (!run) return { ok: false, error: "Tidak ada antrean aktif." };
+      run.active = true;
+      run.statusText = "Melanjutkan otomatisasi customer " + run.currentCode + ".";
+      await saveRun(run);
+      if (run.formTabId) chrome.tabs.sendMessage(run.formTabId, { type: "RESUME_AUTOMATION" }).catch(() => {});
+      return { ok: true };
+    }
+
+    if (message.type === "CONTENT_READY") {
+      const run = await getRun();
+      if (run && run.active && sender.tab && sender.tab.id === run.formTabId) {
+        const customer = run.queue[run.index];
+        if (customer) {
+          chrome.tabs.sendMessage(run.formTabId, {
+            type: "START_CUSTOMER",
+            customer,
+            index: run.index,
+            total: run.queue.length,
+            autoSubmit: run.autoSubmit
+          }).catch(() => {});
+        }
+      }
+      return { ok: true };
+    }
+
+    if (message.type === "GET_PHOTO") {
+      const run = await getRun();
+      if (!run || !sender.tab || sender.tab.id !== run.formTabId) return { ok: false, error: "Sesi otomatisasi tidak cocok." };
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: run.sourceTabId },
+        world: "MAIN",
+        func: readPhotoFromWorkspace,
+        args: [String(message.code), String(message.role)]
+      });
+      return results && results[0] ? results[0].result : { ok: false, error: "Foto tidak dapat dibaca." };
+    }
+
+    if (message.type === "PAGE_STATUS") {
+      const run = await getRun();
+      if (run && sender.tab && sender.tab.id === run.formTabId) {
+        run.statusText = String(message.text || "Sedang memproses Google Form.");
+        await saveRun(run);
+      }
+      return { ok: true };
+    }
+
+    if (message.type === "AUTOMATION_PAUSED") {
+      const run = await getRun();
+      if (run && sender.tab && sender.tab.id === run.formTabId) {
+        run.active = false;
+        run.statusText = String(message.reason || "Otomatisasi dijeda untuk pemeriksaan.");
+        await saveRun(run);
+      }
+      return { ok: true };
+    }
+
+    if (message.type === "FORM_SUBMITTED") {
+      const run = await getRun();
+      if (!run || !sender.tab || sender.tab.id !== run.formTabId) return { ok: false };
+      const current = run.queue[run.index];
+      if (!current || String(current.code) !== String(message.code)) return { ok: false, error: "Kode customer tidak sesuai antrean." };
+      await updatePwaStatus(run.sourceTabId, current.code);
+      run.index += 1;
+      if (run.index >= run.queue.length) {
+        run.active = false;
+        run.statusText = "Selesai! Semua " + run.queue.length + " customer dalam antrean sudah terkirim.";
+        await saveRun(run);
+        chrome.tabs.sendMessage(run.formTabId, { type: "RUN_FINISHED" }).catch(() => {});
+        return { ok: true, finished: true };
+      }
+      const next = run.queue[run.index];
+      run.currentCode = next.code;
+      run.statusText = "Terkirim: " + current.code + ". Membuka " + next.code + " (" + (run.index + 1) + "/" + run.queue.length + ").";
+      await saveRun(run);
+      setTimeout(() => {
+        chrome.tabs.update(run.formTabId, { url: next.link, active: true }).catch(() => {});
+      }, 1200);
+      return { ok: true, nextCode: next.code };
+    }
+
+    return { ok: false, error: "Perintah tidak dikenal." };
+  })().then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message || String(error) }));
+  return true;
+});
+
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const run = await getRun();
+  if (run && run.formTabId === tabId && run.active) {
+    run.active = false;
+    run.statusText = "Tab Google Form ditutup. Antrean otomatis dijeda.";
+    await saveRun(run);
+  }
+});

@@ -1,0 +1,42 @@
+# Auto Survey Assistant (Android / Vivaldi)
+
+Ekstensi ini mengendalikan navigasi Google Forms dari data yang sudah diimpor ke Auto Survey PWA. Data customer dan foto dibaca dari IndexedDB lokal pada tab Auto Survey; ekstensi tidak mengirimkannya ke server eksternal milik Auto Survey.
+
+## Persyaratan
+
+- Android dengan Vivaldi 8.2 atau lebih baru.
+- Google Form dapat dibuka dan akun Google sudah login di Vivaldi.
+- Auto Survey PWA dibuka di Vivaldi, bukan Chrome Android.
+- Excel harus memiliki sheet LINK GFORM dan arsip foto sudah diimpor ke Auto Survey.
+
+## Instalasi di Vivaldi Android
+
+1. Buka Auto Survey di Vivaldi: https://stemls235-pixel.github.io/auto-survey/
+2. Impor Excel dan RAR seperti biasa.
+3. Unduh ZIP ekstensi dari paket rilis Auto Survey dan ekstrak ke sebuah folder.
+4. Di Vivaldi, buka menu Extensions lalu Manage Extensions.
+5. Aktifkan Developer mode.
+6. Pilih Load unpacked dan pilih folder extension yang sudah diekstrak.
+7. Buka kembali tab Auto Survey.
+
+## Menjalankan
+
+1. Pastikan tab Auto Survey masih terbuka dan data Excel/RAR sudah dimuat.
+2. Tekan ikon ekstensi Auto Survey di toolbar Vivaldi.
+3. Tekan AMBIL DATA AUTO SURVEY.
+4. Periksa jumlah customer dan foto yang terbaca.
+5. Tekan MULAI OTOMATIS dan setujui konfirmasi.
+6. Login ke akun Google di Vivaldi jika diminta.
+7. Ekstensi akan menavigasi halaman yang sudah terisi, mencoba memasang foto berdasarkan label Foto Luar/Foto Dalam, dan mengirim hanya setelah semua pemeriksaan lolos.
+
+## Pengaman
+
+- Jawaban prefilled pada link Excel dipertahankan.
+- Aturan khusus yang diketahui: customer 33309255, pertanyaan Sistem Jual yang kosong diisi Kelontong 80%; customer 33561237, pertanyaan freezer yang kosong diisi Tidak.
+- Jika ada pertanyaan wajib lain yang kosong, label foto ambigu, upload gagal, atau halaman tidak dikenali, ekstensi berhenti dan menampilkan alasannya.
+- Status Terkirim ditulis kembali ke database lokal Auto Survey setelah halaman konfirmasi Google terdeteksi.
+- Jangan menjalankan antrean sebelum memeriksa data dan kecocokan foto. Uji satu customer terlebih dahulu.
+
+## Batasan
+
+Ekstensi menggunakan DOM Google Forms yang dapat berubah sewaktu-waktu. File upload otomatis bergantung pada apakah Google Forms mengekspos input file pada halaman. Jika input tidak dapat diakses, ekstensi akan berhenti dan meminta upload manual; ekstensi tidak akan menandai customer terkirim tanpa halaman konfirmasi.

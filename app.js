@@ -493,5 +493,21 @@
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
   }
+  window.addEventListener('auto-survey-refresh', async () => {
+    try {
+      const saved = await idbGet('main');
+      if (!saved) return;
+      state.customers = saved.customers || [];
+      state.photos = saved.photos || [];
+      state.excelName = saved.excelName || '';
+      state.archiveName = saved.archiveName || '';
+      state.selectedCode = saved.selectedCode || state.selectedCode;
+      rebuildPhotoMap();
+      render();
+      setMessage('Status resurvey diperbarui oleh Auto Survey Assistant.', 'good');
+    } catch (error) {
+      console.warn('Gagal menyegarkan status Auto Survey:', error);
+    }
+  });
   document.addEventListener('DOMContentLoaded', init);
 })();

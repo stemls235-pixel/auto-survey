@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auto-survey-shell-v6';
+const CACHE_NAME = 'auto-survey-shell-v7';
 const SHELL = [
   './',
   './index.html',

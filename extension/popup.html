@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Auto Survey</title>
+  <style>
+    :root{color-scheme:dark;font-family:Arial,sans-serif;background:#07110e;color:#e8f3ee}
+    *{box-sizing:border-box}
+    body{margin:0;width:320px;min-height:300px;padding:16px;background:linear-gradient(150deg,#0d2119,#050807)}
+    h1{font-size:19px;margin:0 0 5px}
+    p{font-size:13px;line-height:1.45;color:#a9bbb2;margin:6px 0 14px}
+    .pill{display:inline-block;padding:5px 9px;border:1px solid #285a46;border-radius:20px;color:#9de5c2;font-size:11px;margin-bottom:12px}
+    .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:12px 0}
+    .stat{background:#14221b;border:1px solid #273b30;border-radius:12px;padding:10px 6px;text-align:center}
+    .stat strong{display:block;font-size:20px}.stat span{font-size:11px;color:#9eafa6}
+    button{width:100%;border:0;border-radius:11px;padding:12px;margin:5px 0;font-size:14px;font-weight:700;cursor:pointer}
+    button:disabled{opacity:.42;cursor:not-allowed}
+    #syncBtn{background:#dce9e2;color:#10231a}
+    #startBtn{background:#07865d;color:white}
+    #pauseBtn{background:#263a30;color:#dce9e2;border:1px solid #476354}
+    #status{padding:10px;border-radius:10px;background:#101b15;border:1px solid #263b30;color:#b7c8bf;min-height:42px;font-size:12px;line-height:1.4;white-space:pre-wrap}
+    .small{font-size:11px;color:#81958a;margin-top:12px}
+    .error{color:#ffb2a9!important}.good{color:#9de5c2!important}
+  </style>
+</head>
+<body>
+  <div class="pill">LOCAL · TIDAK MENGIRIM DATA KE SERVER AUTO SURVEY</div>
+  <h1>AUTO SURVEY</h1>
+  <p>Sinkronkan data dari tab Auto Survey, lalu jalankan antrean Google Forms.</p>
+  <div class="stats">
+    <div class="stat"><strong id="customers">—</strong><span>Customer</span></div>
+    <div class="stat"><strong id="photos">—</strong><span>Foto</span></div>
+    <div class="stat"><strong id="pending">—</strong><span>Antrean</span></div>
+  </div>
+  <button id="syncBtn">AMBIL DATA AUTO SURVEY</button>
+  <button id="startBtn" disabled>MULAI OTOMATIS</button>
+  <button id="pauseBtn" disabled>JEDA OTOMATIS</button>
+  <div id="status">Buka Auto Survey di Vivaldi, impor Excel dan RAR, lalu ambil data di sini.</div>
+  <div class="small">Google Form akan berjalan di tab browser ini. Jawaban yang belum tersedia atau upload yang tidak dikenali akan menghentikan otomatisasi agar tidak mengirim data yang salah.</div>
+  <script src="popup.js"></script>
+</body>
+</html>
