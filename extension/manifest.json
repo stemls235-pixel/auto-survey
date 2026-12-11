@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Auto Survey Assistant",
-  "version": "1.0.9",
-  "description": "Mengotomatisasi Google Forms, memverifikasi foto, melanjutkan, dan mengulang customer yang sedang dijeda.",
+  "version": "1.1.0",
+  "description": "Automasi Google Forms dengan pengujian customer terpilih, penyimpanan antrean, dan pemulihan customer.",
   "permissions": [
     "storage",
     "tabs",
