@@ -168,6 +168,9 @@
   function visibleFileInputs() {
     const inputs = collectFileInputs(document);
     const cards = visiblePhotoUploadCards();
+    // Child frames often host Google's hidden file input without the visible
+    // question card. Keep those inputs available; the parent supplies the role.
+    if (!isTopFrame) return inputs;
     if (!cards.length) return inputs.filter(visible);
     if (inputs.length === cards.length) return inputs;
     return inputs.filter(input => {
