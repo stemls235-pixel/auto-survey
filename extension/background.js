@@ -180,12 +180,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (message.type === "RESUME_AUTOMATION") {
       const run = await getRun();
-      if (!run) return { ok: false, error: "Tidak ada antrean aktif." };
+      if (!run) return { ok: false, error: "Tidak ada antrean tersimpan." };
+      if (run.active) return { ok: false, error: "Antrean sudah berjalan." };
+      const customer = run.queue && run.queue[run.index];
+      if (!customer) return { ok: false, error: "Tidak ada customer aktif yang bisa dilanjutkan." };
+      if (!run.formTabId) return { ok: false, error: "Tab Google Form customer saat ini tidak ditemukan. Jangan mulai antrean baru sebelum memeriksa status customer." };
+
+      const formTab = await chrome.tabs.get(run.formTabId).catch(() => null);
+      if (!formTab) return { ok: false, error: "Tab Google Form sudah ditutup. Buka kembali link customer " + customer.code + " sebelum melanjutkan." };
+      try {
+        const expected = new URL(String(customer.link));
+        const actual = new URL(String(formTab.url || ""));
+        if (expected.hostname !== actual.hostname || expected.pathname !== actual.pathname) {
+          return { ok: false, error: "Tab yang terbuka bukan Google Form customer " + customer.code + ". Tab saat ini tidak diubah." };
+        }
+      } catch (_) {
+        return { ok: false, error: "Link Google Form customer saat ini tidak valid." };
+      }
+
       run.active = true;
-      run.statusText = "Melanjutkan otomatisasi customer " + run.currentCode + ".";
+      run.currentCode = String(customer.code);
+      run.statusText = "Memuat perbaikan dan melanjutkan customer " + customer.code + " pada tab yang sama…";
       await saveRun(run);
-      if (run.formTabId) chrome.tabs.sendMessage(run.formTabId, { type: "RESUME_AUTOMATION" }).catch(() => {});
-      return { ok: true };
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: run.formTabId, allFrames: true },
+          files: ["content.js"]
+        });
+      } catch (error) {
+        run.active = false;
+        run.statusText = "Gagal memuat ulang pengendali pada tab Google Form: " + (error.message || String(error));
+        await saveRun(run);
+        return { ok: false, error: run.statusText };
+      }
+      return { ok: true, code: String(customer.code), reinjected: true };
     }
 
     if (message.type === "CONTENT_READY") {
