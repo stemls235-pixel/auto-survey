@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Auto Survey Assistant",
-  "version": "1.1.0",
-  "description": "Automasi Google Forms dengan pengujian customer terpilih, penyimpanan antrean, dan pemulihan customer.",
+  "version": "1.2.0",
+  "description": "Automasi Google Forms dengan upload foto luar, dalam, freezer, dan chiller serta pengujian customer terpilih.",
   "permissions": [
     "storage",
     "tabs",
