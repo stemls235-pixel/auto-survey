@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Auto Survey Assistant",
-  "version": "1.0.4",
-  "description": "Mengotomatisasi navigasi Google Forms dari data Auto Survey yang tersimpan lokal.",
+  "version": "1.0.5",
+  "description": "Mengotomatisasi Google Forms dan memasangkan foto lokal melalui frame upload yang dapat diakses browser.",
   "permissions": [
     "storage",
     "tabs",
@@ -12,7 +12,8 @@
   ],
   "host_permissions": [
     "https://stemls235-pixel.github.io/auto-survey/*",
-    "https://docs.google.com/forms/*"
+    "https://docs.google.com/*",
+    "https://drive.google.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -24,12 +25,16 @@
   "content_scripts": [
     {
       "matches": [
-        "https://docs.google.com/forms/*"
+        "https://docs.google.com/*",
+        "https://drive.google.com/*"
       ],
       "js": [
         "content.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true,
+      "match_origin_as_fallback": true
     }
   ]
 }
