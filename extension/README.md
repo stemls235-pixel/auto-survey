@@ -1,4 +1,4 @@
-# Auto Survey Assistant 1.2.3 (Android / Vivaldi)
+# Auto Survey Assistant 1.2.4 (Android / Vivaldi)
 
 Ekstensi ini mengendalikan navigasi Google Forms dari data yang sudah diimpor ke Auto Survey PWA. Data customer dan foto dibaca dari IndexedDB lokal pada tab Auto Survey; ekstensi tidak mengirimkannya ke server eksternal milik Auto Survey.
 
@@ -77,3 +77,9 @@ Ekstensi menggunakan DOM Google Forms dan pemilih file Google yang dapat berubah
 ### Versi 1.2.3 — Konfirmasi upload pada kartu foto yang sudah terisi
 - Kartu pertanyaan foto tetap dikenali setelah Google Forms mengganti tombol **Tambahkan file** dengan nama file yang sudah dipilih.
 - Indeks kartu upload Freezer/Chiller tetap stabil, sehingga pemeriksaan konfirmasi tidak berpindah ke kartu foto berikutnya yang masih kosong.
+
+
+### Versi 1.2.4 — Mempertahankan identitas kartu upload antar-frame
+- Pesan status upload dari frame pemilih file ke halaman Google Form utama kini membawa `key`, jumlah file, indeks foto tambahan, kategori, dan indeks kartu.
+- Dua kartu Freezer yang berbeda tetap dikenali sebagai `freezer:0` dan `freezer:1`; pemeriksaan nama file tidak lagi mencari kartu dengan kunci umum yang salah.
+- Aturan foto tetap: Freezer pertama F → X → kode customer; foto isi dalam FF → F → fallback foto pertama. Bila tidak ada file berbeda, fallback yang sama boleh digunakan kembali sesuai aturan.
