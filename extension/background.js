@@ -164,6 +164,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     }
 
+    if (message.type === "RESTART_CURRENT_AUTOMATION") {
+      const run = await getRun();
+      if (!run) return { ok: false, error: "Tidak ada customer tersimpan untuk diulang." };
+      if (run.active) return { ok: false, error: "Antrean masih berjalan. Tekan JEDA OTOMATIS terlebih dahulu sebelum mengulang customer." };
+      const current = run.queue && run.queue[run.index];
+      if (!current || !current.link || !current.code) return { ok: false, error: "Customer aktif tidak ditemukan dalam antrean." };
+
+      const sourceTab = await chrome.tabs.get(run.sourceTabId).catch(() => null);
+      if (!sourceTab || !String(sourceTab.url || "").startsWith("https://stemls235-pixel.github.io/auto-survey/")) {
+        return { ok: false, error: "Tab Auto Survey tidak tersedia. Buka kembali aplikasi Auto Survey, lalu tekan AMBIL DATA AUTO SURVEY." };
+      }
+
+      const workspaceData = await chrome.storage.local.get("workspace");
+      const savedCustomer = workspaceData.workspace && (workspaceData.workspace.customers || []).find(item => String(item.code) === String(current.code));
+      if (savedCustomer && savedCustomer.status === "Terkirim") {
+        return { ok: false, error: "Customer " + current.code + " sudah berstatus Terkirim. Demi mencegah pengiriman ganda, customer ini tidak dibuka ulang otomatis." };
+      }
+
+      let targetUrl;
+      try {
+        targetUrl = new URL(String(current.link));
+      } catch (_) {
+        return { ok: false, error: "Link Google Form customer " + current.code + " tidak valid." };
+      }
+      if (targetUrl.hostname !== "docs.google.com" || !targetUrl.pathname.startsWith("/forms/")) {
+        return { ok: false, error: "Link customer saat ini bukan Google Form yang didukung." };
+      }
+
+      const remainingQueue = run.queue.slice(run.index);
+      let tab = run.formTabId ? await chrome.tabs.get(run.formTabId).catch(() => null) : null;
+      try {
+        if (tab) {
+          await chrome.tabs.update(tab.id, { url: targetUrl.href, active: true });
+        } else {
+          tab = await chrome.tabs.create({ url: targetUrl.href, active: true });
+        }
+        run.queue = remainingQueue;
+        run.index = 0;
+        run.formTabId = tab.id;
+        run.currentCode = String(current.code);
+        run.active = true;
+        run.startedAt = Date.now();
+        run.statusText = "Mengulang dari awal customer " + current.code + " (1/" + remainingQueue.length + "). Menunggu Google Form siap…";
+        await saveRun(run);
+        return { ok: true, code: String(current.code), total: remainingQueue.length, formTabId: tab.id };
+      } catch (error) {
+        run.active = false;
+        run.statusText = "Gagal membuka ulang customer " + current.code + ": " + (error.message || String(error));
+        await saveRun(run);
+        return { ok: false, error: run.statusText };
+      }
+    }
+
     if (message.type === "GET_STATUS") {
       return (await getRun()) || { active: false, statusText: "Belum ada antrean." };
     }
