@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const CONTENT_VERSION = "1.2.2";
+  const CONTENT_VERSION = "1.2.3";
   if (window.__AUTO_SURVEY_CONTENT_VERSION__ === CONTENT_VERSION) return;
   window.__AUTO_SURVEY_CONTENT_VERSION__ = CONTENT_VERSION;
   window.__AUTO_SURVEY_CONTENT_LOADED__ = true;
@@ -149,11 +149,19 @@
   function visiblePhotoUploadCards() {
     return visibleQuestionCards().filter(card => {
       const text = normalize(card.innerText || card.textContent || "");
-      return /foto|photo|gambar|image/.test(text) &&
-        /tambahkan file|add file|upload file|upload \d+ file/.test(text);
+      if (!/foto|photo|gambar|image/.test(text)) return false;
+
+      // Google Forms may remove the "Tambahkan file" button as soon as a
+      // photo is selected. Keep that question card in the list by recognizing
+      // its uploaded filename/chip, otherwise later freezer/chiller cards
+      // shift indexes and the confirmation check watches the wrong card.
+      const hasUploadPrompt = /tambahkan file|add file|upload file|upload \d+ file/.test(text);
+      const hasUploadedFilename = /(?:^|\s)[^\s/\\]+\.(?:jpe?g|png|webp|heic|bmp)(?:$|\s)/i.test(text);
+      const hasUploadedFileChip = /remove file|hapus file|file uploaded|file diupload/.test(text);
+      const hasFileInput = collectFileInputs(card).length > 0;
+      return hasUploadPrompt || hasUploadedFilename || hasUploadedFileChip || hasFileInput;
     });
   }
-
   function collectFileInputs(root, output) {
     const scope = root || document;
     const list = output || [];
