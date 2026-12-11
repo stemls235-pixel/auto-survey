@@ -63,3 +63,12 @@ Ekstensi menggunakan DOM Google Forms dan pemilih file Google yang dapat berubah
 - Foto Freezer memakai urutan yang sama, tetapi akhiran kategori adalah F (contoh \`33276185F.jpg\`).
 - Untuk Freezer yang meminta dua foto, sistem mengambil dua file berbeda berdasarkan urutan kandidat: file F terlebih dahulu, kemudian X, lalu file kode customer. Jika dua file berbeda tidak tersedia, proses tetap dijeda dan tidak mengirim formulir dengan foto yang kurang.
 - Penamaan dengan pemisah seperti \`33276185_C.jpg\`, \`33276185-F.jpg\`, \`33276185F2.jpg\`, dan \`33276185_F_2.jpg\` juga dikenali.
+
+
+### Versi 1.2.2 — Foto Freezer kedua dan konfirmasi upload
+- Foto depan/dalam tetap mengikuti aturan sebelumnya.
+- Foto Freezer pertama: akhiran `KODEF`, jika tidak ada gunakan `KODEX`, lalu foto berkode customer tanpa akhiran.
+- Foto isi dalam Freezer kedua: prioritaskan `KODEFF`, lalu `KODEF`, kemudian `KODEX`, dan terakhir foto berkode customer tanpa akhiran.
+- Jika hanya satu foto yang tersedia, foto yang sama boleh digunakan kembali agar pengisian Google Form tidak terhenti.
+- Akhiran `FF` dikenali, termasuk bentuk `KODE_FF.jpg`, `KODE-FF.jpg`, dan `KODEFF2.jpg`.
+- Perbaikan konfirmasi upload meneruskan indeks kartu pertanyaan dari frame pemilih file, agar nama file diperiksa pada kolom Freezer yang tepat.
