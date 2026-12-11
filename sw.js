@@ -1,4 +1,4 @@
-const CACHE_NAME = 'auto-survey-shell-v5';
+const CACHE_NAME = 'auto-survey-shell-v6';
 const SHELL = [
   './',
   './index.html',
@@ -29,7 +29,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin === self.location.origin && event.request.method === 'GET') {
     event.respondWith(
-      caches.match(event.request).then((cached) => cached || fetch(event.request))
+      caches.match(event.request, { ignoreSearch: true }).then((cached) => cached || fetch(event.request))
     );
   }
 });

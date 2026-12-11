@@ -92,16 +92,62 @@
   }
   function rebuildPhotoMap() {
     photoMap.clear();
+    const knownCodes = new Set(state.customers.map(customer => String(customer.code || '')));
+
+    function findKnownCode(text) {
+      const source = String(text || '');
+      const pattern = /(^|[^\d])(\d{8})(?!\d)/g;
+      let match;
+      while ((match = pattern.exec(source)) !== null) {
+        if (knownCodes.has(match[2])) return match[2];
+      }
+      return null;
+    }
+
     for (const photo of state.photos) {
-      const match = String(photo.name || '').match(/^(\d{8})(x*)\.(jpe?g|png|webp|heic|bmp)$/i);
-      if (!match) continue;
-      const code = match[1];
-      const suffix = (match[2] || '').length;
-      if (!photoMap.has(code)) photoMap.set(code, { outer: null, inner: null, extras: [] });
+      const pathname = String(photo.pathname || photo.name || '');
+      const filename = String(photo.name || pathname.split(/[\\/]/).pop() || '');
+      const code = findKnownCode(filename) || findKnownCode(pathname);
+      if (!code) continue;
+
+      const descriptor = (filename + ' ' + pathname)
+        .replace(/\.(jpe?g|png|webp|heic|bmp)(?=$|\s)/ig, ' ')
+        .split(code).join(' ')
+        .toLowerCase();
+      const tokens = descriptor.split(/[^a-z0-9]+/).filter(Boolean);
+
+      const isExtra = tokens.some(token =>
+        ['xx', 'extra', 'tambahan', 'additional', 'other'].includes(token) ||
+        /^x{2,}$/.test(token)
+      );
+      const explicitInner = tokens.some(token =>
+        ['dalam', 'inner', 'inside', 'interior'].includes(token)
+      );
+      const explicitOuter = tokens.some(token =>
+        ['depan', 'luar', 'front', 'outer', 'exterior'].includes(token)
+      );
+      const legacyInner = tokens.includes('x');
+      const isInner = !isExtra && (
+        explicitInner || (!explicitOuter && legacyInner)
+      );
+      const isOuter = !isExtra && !isInner && explicitOuter;
+
+      if (!photoMap.has(code)) {
+        photoMap.set(code, { outer: null, inner: null, extras: [] });
+      }
       const entry = photoMap.get(code);
-      if (suffix === 0 && !entry.outer) entry.outer = photo;
-      else if (suffix === 1 && !entry.inner) entry.inner = photo;
-      else entry.extras.push(photo);
+
+      if (isExtra) {
+        entry.extras.push(photo);
+      } else if (isInner) {
+        if (!entry.inner) entry.inner = photo;
+        else entry.extras.push(photo);
+      } else if (isOuter || !entry.outer) {
+        if (!entry.outer) entry.outer = photo;
+        else entry.extras.push(photo);
+      } else {
+        entry.extras.push(photo);
+      }
     }
   }
   function getCustomerPhotos(customer) {
@@ -288,6 +334,7 @@
     });
     if (!customers.length) throw new Error('Tidak ditemukan baris customer dengan kode 8 digit dan link Google Form pada kolom A, B, dan D.');
     state.customers = customers;
+    rebuildPhotoMap();
     state.excelName = file.name;
     if (!state.selectedCode || !customers.some(c => c.code === state.selectedCode)) {
       const next = nextPending();
@@ -326,8 +373,9 @@
     }
     await saveState();
     render();
-    const matched = state.customers.filter(c => photoMap.has(c.code)).length;
-    setMessage(`${photos.length} foto berhasil diekstrak. ${matched} dari ${state.customers.length} customer memiliki foto yang cocok.`, 'good');
+    const matched = state.customers.filter(c => { const entry = photoMap.get(c.code); return !!(entry && (entry.outer || entry.inner)); }).length;
+    const paired = state.customers.filter(c => { const entry = photoMap.get(c.code); return !!(entry && entry.outer && entry.inner); }).length;
+    setMessage(photos.length + ' foto berhasil diekstrak. ' + matched + ' dari ' + state.customers.length + ' customer memiliki minimal satu foto yang dikenali; ' + paired + ' memiliki foto luar dan dalam terpisah.', 'good');
   }
   function exportCsv() {
     const header = ['Kode Customer','Nama Customer','Status','Foto Luar','Foto Dalam','Link GForm','Waktu Submit'];
