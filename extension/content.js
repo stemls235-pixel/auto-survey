@@ -3,6 +3,7 @@
   if (window.__AUTO_SURVEY_CONTENT_LOADED__) return;
   window.__AUTO_SURVEY_CONTENT_LOADED__ = true;
 
+  const isTopFrame = window === window.top;
   let customer = null;
   let active = false;
   let busy = false;
@@ -11,7 +12,11 @@
   let lastActionKey = "";
   let lastActionAt = 0;
   let waitingSince = 0;
+  let uploadWaitStarted = 0;
+  let frameScanStartedAt = 0;
+  let frameRoleHint = null;
   const attached = new WeakSet();
+  const frameUploadedRoles = new Set();
   let statusNode = null;
   let resumeButton = null;
 
@@ -27,20 +32,33 @@
   }
 
   function setStatus(text) {
-    if (statusNode) statusNode.textContent = text;
+    if (isTopFrame && statusNode) statusNode.textContent = text;
     chrome.runtime.sendMessage({ type: "PAGE_STATUS", text: text }).catch(() => {});
+  }
+
+  function sendFrameUploadStatus(status, role, detail) {
+    chrome.runtime.sendMessage({
+      type: "FRAME_UPLOAD_STATUS",
+      status,
+      role: role || null,
+      detail: detail || ""
+    }).catch(() => {});
   }
 
   function pause(reason) {
     active = false;
     busy = false;
+    if (!isTopFrame) {
+      sendFrameUploadStatus("error", frameRoleHint, reason);
+      return;
+    }
     setStatus("DIJEDA: " + reason);
     chrome.runtime.sendMessage({ type: "AUTOMATION_PAUSED", reason: "Dijeda: " + reason }).catch(() => {});
     if (resumeButton) resumeButton.style.display = "inline-block";
   }
 
   function buildOverlay() {
-    if (document.getElementById("auto-survey-mobile-overlay")) return;
+    if (!isTopFrame || document.getElementById("auto-survey-mobile-overlay")) return;
     const box = document.createElement("div");
     box.id = "auto-survey-mobile-overlay";
     box.style.cssText = "position:fixed;z-index:2147483647;top:8px;right:8px;max-width:230px;background:#071b13;color:#e8fff2;border:1px solid #2a7656;border-radius:12px;padding:9px 11px;font:12px Arial,sans-serif;box-shadow:0 4px 18px #0008;";
@@ -104,38 +122,62 @@
     return nodes.filter(visible).map(n => (n.innerText || n.textContent || "").trim()).filter(Boolean);
   }
 
-  // Google Forms may keep questions from other sections in the DOM.
-  // Only inspect visible question cards so a later photo-upload question
-  // cannot pause automation while an earlier section is on screen.
   function visibleQuestionCards() {
     const main = document.querySelector('[role="main"]') || document.body;
-    const cards = Array.from(main.querySelectorAll('.Qr7Oae')).filter(visible);
+    const cards = Array.from(main.querySelectorAll(".Qr7Oae")).filter(visible);
     if (cards.length) return cards;
     return Array.from(main.querySelectorAll('[role="listitem"],[role="group"]')).filter(visible);
   }
 
-  function visibleFileInputs() {
-    return Array.from(document.querySelectorAll('input[type="file"]')).filter(input => {
-      const container = questionContainer(input);
-      return visible(input) || visible(container);
+  function visiblePhotoUploadCards() {
+    return visibleQuestionCards().filter(card => {
+      const text = normalize(card.innerText || card.textContent || "");
+      return /foto|photo|gambar|image/.test(text) &&
+        /tambahkan file|add file|upload file|upload \d+ file/.test(text);
     });
   }
 
-  function hasVisiblePhotoUploadPrompt() {
-    return visibleQuestionCards().some(card => {
-      const text = normalize(card.innerText || card.textContent || "");
-      return /foto|photo|gambar|image/.test(text) && /tambahkan file|add file|upload file/.test(text);
-    });
+  function collectFileInputs(root, output) {
+    const scope = root || document;
+    const list = output || [];
+    if (scope.querySelectorAll) {
+      for (const input of scope.querySelectorAll('input[type="file"]')) list.push(input);
+      for (const element of scope.querySelectorAll("*")) {
+        if (element.shadowRoot) collectFileInputs(element.shadowRoot, list);
+      }
+    }
+    return Array.from(new Set(list));
   }
 
   function questionContainer(element) {
     let node = element;
-    for (let i = 0; i < 8 && node; i += 1, node = node.parentElement) {
+    for (let i = 0; i < 10 && node; i += 1, node = node.parentElement) {
       const text = (node.innerText || "").trim();
-      if (text && text.length < 900 && /foto|photo|gambar|image/i.test(text)) return node;
       if (node.classList && node.classList.contains("Qr7Oae")) return node;
+      if (text && text.length < 900 && /foto|photo|gambar|image/i.test(text)) return node;
     }
     return element.parentElement || element;
+  }
+
+  function isUploadQuestion(element) {
+    const text = normalize(element && (element.innerText || element.textContent) || "");
+    return /foto|photo|gambar|image/.test(text) &&
+      /tambahkan file|add file|upload file|upload \d+ file/.test(text);
+  }
+
+  function visibleFileInputs() {
+    const inputs = collectFileInputs(document);
+    const cards = visiblePhotoUploadCards();
+    if (!cards.length) return inputs.filter(visible);
+    if (inputs.length === cards.length) return inputs;
+    return inputs.filter(input => {
+      const container = questionContainer(input);
+      return visible(input) || visible(container) || cards.some(card => card.contains(input));
+    });
+  }
+
+  function hasVisiblePhotoUploadPrompt() {
+    return visiblePhotoUploadCards().length > 0;
   }
 
   function roleFromQuestion(text) {
@@ -145,8 +187,50 @@
     return null;
   }
 
+  function broadcastUploadRoleHints() {
+    if (!isTopFrame) return;
+    const cards = visiblePhotoUploadCards();
+    for (const card of cards) {
+      const role = roleFromQuestion(card.innerText || card.textContent || "");
+      if (!role) continue;
+      for (const frame of card.querySelectorAll("iframe")) {
+        try {
+          frame.contentWindow.postMessage({
+            type: "AUTO_SURVEY_UPLOAD_ROLE",
+            role: role,
+            customerCode: customer ? String(customer.code) : ""
+          }, "*");
+        } catch (_) {}
+      }
+    }
+  }
+
+  function frameLabelText() {
+    let text = "";
+    try {
+      const frame = window.frameElement;
+      if (frame) {
+        text = [
+          frame.getAttribute("title"),
+          frame.getAttribute("aria-label"),
+          frame.getAttribute("name"),
+          frame.getAttribute("id")
+        ].filter(Boolean).join(" ");
+        let node = frame.parentElement;
+        for (let i = 0; i < 8 && node; i += 1, node = node.parentElement) {
+          const candidate = node.innerText || "";
+          if (candidate && candidate.length < 900 && /foto|photo|gambar|image/i.test(candidate)) {
+            text += " " + candidate;
+            break;
+          }
+        }
+      }
+    } catch (_) {}
+    return text;
+  }
+
   function fillKnownRules() {
-    if (!customer) return;
+    if (!customer || !isTopFrame) return;
     const code = String(customer.code);
     const groups = Array.from(document.querySelectorAll('[role="radiogroup"]'));
     for (const group of groups) {
@@ -183,33 +267,55 @@
     const transfer = new DataTransfer();
     transfer.items.add(file);
     input.files = transfer.files;
+    if (!input.files || input.files.length !== 1) {
+      throw new Error("Browser menolak pemasangan foto otomatis pada kolom " + role + ".");
+    }
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     attached.add(input);
+    if (isTopFrame) frameUploadedRoles.add(role);
     setStatus("Foto " + (role === "outer" ? "luar" : "dalam") + " dipasang: " + photo.name + ". Menunggu upload Google…");
     const started = Date.now();
     while (Date.now() - started < 20000) {
       await new Promise(resolve => setTimeout(resolve, 700));
       const bodyText = document.body ? document.body.innerText : "";
-      if (bodyText.includes(photo.name)) return true;
-      if (input.files && input.files.length && Date.now() - started > 9000 && !/uploading|mengunggah|mengupload/i.test(bodyText)) return true;
+      if (bodyText.includes(photo.name)) {
+        if (!isTopFrame) sendFrameUploadStatus("done", role, photo.name);
+        return true;
+      }
+      if (input.files && input.files.length && Date.now() - started > 9000 && !/uploading|mengunggah|mengupload/i.test(bodyText)) {
+        if (!isTopFrame) sendFrameUploadStatus("done", role, photo.name);
+        return true;
+      }
     }
-    throw new Error("Google belum mengonfirmasi upload " + photo.name + ". Periksa koneksi atau upload manual.");
+    throw new Error("Google belum mengonfirmasi upload " + photo.name + ". Periksa koneksi atau status unggahan.");
   }
 
   async function handleUploads() {
     const inputs = visibleFileInputs();
     if (!inputs.length) return false;
+    const cards = visiblePhotoUploadCards();
     for (let i = 0; i < inputs.length; i += 1) {
       const input = inputs[i];
       if (attached.has(input)) continue;
       const container = questionContainer(input);
-      const labelText = container.innerText || input.getAttribute("aria-label") || "";
-      let role = roleFromQuestion(labelText);
-      if (!role && inputs.length === 2) role = i === 0 ? "outer" : "inner";
+      const labels = [
+        container.innerText || "",
+        input.getAttribute("aria-label") || "",
+        input.getAttribute("title") || "",
+        input.getAttribute("name") || "",
+        document.body ? document.body.innerText : "",
+        frameLabelText()
+      ].join(" ");
+      let role = roleFromQuestion(labels) || frameRoleHint;
+      if (!role && cards.length === inputs.length && cards[i]) {
+        role = roleFromQuestion(cards[i].innerText || cards[i].textContent || "");
+      }
+      if (!role && inputs.length === 2 && cards.length === 2) {
+        role = roleFromQuestion(cards[i].innerText || cards[i].textContent || "");
+      }
       if (!role) {
-        pause("Kolom upload ditemukan, tetapi label foto luar/dalam tidak jelas. Periksa halaman ini sebelum melanjutkan.");
-        return true;
+        throw new Error("Kolom upload ditemukan, tetapi label Foto Dalam/Foto Luar belum dapat dipastikan. Demi mencegah foto tertukar, proses dihentikan.");
       }
       await attachInput(input, role);
     }
@@ -217,14 +323,44 @@
   }
 
   function schedule(delay) {
+    if (!isTopFrame) return;
     window.setTimeout(() => tick().catch(error => pause(error.message || String(error))), delay || 900);
   }
 
+  function scheduleFrameScan(delay) {
+    if (isTopFrame) return;
+    window.setTimeout(() => scanFrameUploads().catch(error => {
+      active = false;
+      sendFrameUploadStatus("error", frameRoleHint, error.message || String(error));
+    }), delay || 900);
+  }
+
+  async function scanFrameUploads() {
+    if (isTopFrame || !active || busy || !customer) return;
+    if (Date.now() - frameScanStartedAt > 60000) return;
+    busy = true;
+    try {
+      const inputs = visibleFileInputs();
+      if (inputs.length) {
+        await handleUploads();
+      }
+    } catch (error) {
+      active = false;
+      sendFrameUploadStatus("error", frameRoleHint, error.message || String(error));
+      return;
+    } finally {
+      busy = false;
+    }
+    scheduleFrameScan(900);
+  }
+
   async function tick() {
-    if (!active || busy || !customer) return;
+    if (!isTopFrame || !active || busy || !customer) return;
     busy = true;
     try {
       buildOverlay();
+      broadcastUploadRoleHints();
+
       if (hasConfirmation()) {
         active = false;
         setStatus("Konfirmasi Google terdeteksi. Menyimpan status terkirim…");
@@ -238,22 +374,29 @@
       if (fileInputs.length) {
         await handleUploads();
         if (!active) return;
-        const remainingInputs = visibleFileInputs().some(input => !attached.has(input));
-        if (remainingInputs) {
-          busy = false;
-          schedule(1200);
+      }
+
+      const uploadCards = visiblePhotoUploadCards();
+      if (uploadCards.length) {
+        const neededRoles = uploadCards.map(card => roleFromQuestion(card.innerText || card.textContent || "")).filter(Boolean);
+        const allUploaded = neededRoles.length > 0 && neededRoles.every(role => frameUploadedRoles.has(role));
+        if (!allUploaded) {
+          uploadWaitStarted = uploadWaitStarted || Date.now();
+          setStatus("Mencari kolom upload dan memasangkan foto otomatis…");
+          if (Date.now() - uploadWaitStarted < 45000) {
+            busy = false;
+            schedule(1000);
+            return;
+          }
+          pause("Kolom foto ditemukan, tetapi input upload tidak dapat dijangkau oleh ekstensi di halaman utama maupun frame. Browser mungkin membatasi akses upload otomatis.");
           return;
         }
+        uploadWaitStarted = 0;
       }
 
       const errors = validationErrors();
       if (errors.length) {
         pause("Google Form menemukan jawaban wajib yang belum terisi: " + errors.join(" | "));
-        return;
-      }
-
-      if (hasVisiblePhotoUploadPrompt() && visibleFileInputs().length === 0) {
-        pause("Pertanyaan upload foto sedang tampil, tetapi browser tidak mengekspos input file. Unggah foto secara manual pada kolom yang sesuai, lalu tekan Lanjutkan.");
         return;
       }
 
@@ -283,11 +426,6 @@
         return;
       }
 
-      if (hasVisiblePhotoUploadPrompt() && visibleFileInputs().length === 0) {
-        pause("Pertanyaan upload foto sedang tampil, tetapi input file tidak dapat diakses otomatis. Upload foto pada kolom yang sesuai, lalu tekan Lanjutkan.");
-        return;
-      }
-
       waitingSince = waitingSince || Date.now();
       if (Date.now() - waitingSince > 18000) {
         pause("Tombol Berikutnya/Kirim tidak ditemukan. Periksa apakah form sudah dimuat atau meminta login.");
@@ -300,7 +438,15 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((message) => {
+  window.addEventListener("message", event => {
+    if (isTopFrame || event.source !== window.parent || !event.data || event.data.type !== "AUTO_SURVEY_UPLOAD_ROLE") return;
+    if (!["outer", "inner"].includes(event.data.role)) return;
+    if (event.data.customerCode && customer && String(event.data.customerCode) !== String(customer.code)) return;
+    frameRoleHint = event.data.role;
+    if (active) scheduleFrameScan(100);
+  });
+
+  chrome.runtime.onMessage.addListener(message => {
     if (message.type === "START_CUSTOMER") {
       customer = message.customer;
       index = Number(message.index || 0);
@@ -310,45 +456,67 @@
       lastActionKey = "";
       lastActionAt = 0;
       waitingSince = 0;
-      buildOverlay();
-      setStatus("Customer " + customer.code + " · antrean " + (index + 1) + "/" + total + " · otomatis berjalan.");
-      schedule(1200);
+      uploadWaitStarted = 0;
+      frameUploadedRoles.clear();
+      frameScanStartedAt = Date.now();
+      if (isTopFrame) {
+        buildOverlay();
+        setStatus("Customer " + customer.code + " · antrean " + (index + 1) + "/" + total + " · otomatis berjalan.");
+        schedule(1200);
+      } else {
+        scheduleFrameScan(1200);
+      }
     } else if (message.type === "PAUSE_AUTOMATION") {
       pause("Dijeda dari kontrol ekstensi.");
     } else if (message.type === "RESUME_AUTOMATION") {
       active = true;
       busy = false;
-      if (resumeButton) resumeButton.style.display = "none";
-      setStatus("Otomatisasi dilanjutkan.");
-      schedule(300);
+      if (isTopFrame && resumeButton) resumeButton.style.display = "none";
+      if (isTopFrame) {
+        setStatus("Otomatisasi dilanjutkan.");
+        schedule(300);
+      } else {
+        frameScanStartedAt = Date.now();
+        scheduleFrameScan(300);
+      }
+    } else if (message.type === "FRAME_UPLOAD_STATUS" && isTopFrame) {
+      if (message.status === "done" && ["outer", "inner"].includes(message.role)) {
+        frameUploadedRoles.add(message.role);
+        setStatus("Foto " + (message.role === "outer" ? "luar" : "dalam") + " berhasil dipasang otomatis. Memeriksa kolom lainnya…");
+        schedule(300);
+      } else if (message.status === "error") {
+        pause("Upload foto otomatis gagal: " + (message.detail || "alasan tidak diketahui."));
+      }
     } else if (message.type === "RUN_FINISHED") {
       active = false;
-      setStatus("Semua customer dalam antrean selesai.");
+      if (isTopFrame) setStatus("Semua customer dalam antrean selesai.");
     }
   });
 
-  buildOverlay();
-  let readyAttempts = 0;
-  let readyAcknowledged = false;
-  async function announceReady() {
-    if (readyAcknowledged) return;
-    try {
-      const response = await chrome.runtime.sendMessage({ type: "CONTENT_READY" });
-      if (response && response.started) {
-        readyAcknowledged = true;
-        return;
-      }
-      const run = await chrome.runtime.sendMessage({ type: "GET_STATUS" }).catch(() => null);
-      if (run && run.active && readyAttempts < 120) {
-        readyAttempts += 1;
-        window.setTimeout(announceReady, 1000);
-      }
-    } catch (error) {
-      if (readyAttempts < 120) {
-        readyAttempts += 1;
-        window.setTimeout(announceReady, 1000);
+  if (isTopFrame) {
+    buildOverlay();
+    let readyAttempts = 0;
+    let readyAcknowledged = false;
+    async function announceReady() {
+      if (readyAcknowledged) return;
+      try {
+        const response = await chrome.runtime.sendMessage({ type: "CONTENT_READY" });
+        if (response && response.started) {
+          readyAcknowledged = true;
+          return;
+        }
+        const run = await chrome.runtime.sendMessage({ type: "GET_STATUS" }).catch(() => null);
+        if (run && run.active && readyAttempts < 120) {
+          readyAttempts += 1;
+          window.setTimeout(announceReady, 1000);
+        }
+      } catch (error) {
+        if (readyAttempts < 120) {
+          readyAttempts += 1;
+          window.setTimeout(announceReady, 1000);
+        }
       }
     }
+    announceReady();
   }
-  announceReady();
 })();
