@@ -115,6 +115,67 @@ async function updatePwaStatus(sourceTabId, code) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
+    if (message.type === "START_SELECTED_TEST") {
+      const queue = Array.isArray(message.queue) ? message.queue.filter(c => c && c.link && c.code) : [];
+      if (queue.length !== 1) return { ok: false, error: "Uji customer terpilih harus berisi tepat satu customer." };
+      const existing = await getRun();
+      if (existing && existing.active) return { ok: false, error: "Antrean otomatis masih berjalan. Jeda terlebih dahulu sebelum menguji customer lain." };
+
+      const backupData = await chrome.storage.local.get("testBackup");
+      if (backupData.testBackup) return { ok: false, error: "Masih ada antrean lama yang disimpan dari pengujian sebelumnya. Selesaikan pengujian tersebut terlebih dahulu." };
+
+      const sourceTabId = Number(message.sourceTabId);
+      if (!Number.isInteger(sourceTabId)) return { ok: false, error: "Tab sumber Auto Survey tidak valid. Sinkronkan ulang data." };
+      const sourceTab = await chrome.tabs.get(sourceTabId).catch(() => null);
+      if (!sourceTab || !String(sourceTab.url || "").startsWith("https://stemls235-pixel.github.io/auto-survey/")) {
+        return { ok: false, error: "Tab sumber Auto Survey tidak tersedia. Buka kembali aplikasi dan tekan AMBIL DATA AUTO SURVEY." };
+      }
+
+      const customer = queue[0];
+      let targetUrl;
+      try {
+        targetUrl = new URL(String(customer.link));
+      } catch (_) {
+        return { ok: false, error: "Link Google Form customer terpilih tidak valid." };
+      }
+      if (targetUrl.hostname !== "docs.google.com" || !targetUrl.pathname.startsWith("/forms/")) {
+        return { ok: false, error: "Link customer terpilih bukan link Google Forms yang didukung." };
+      }
+
+      const shouldBackup = !!(existing && !existing.active && existing.queue && existing.queue[existing.index]);
+      if (shouldBackup) await chrome.storage.local.set({ testBackup: existing });
+
+      const run = {
+        active: true,
+        queue,
+        index: 0,
+        sourceTabId,
+        formTabId: null,
+        currentCode: String(customer.code),
+        autoSubmit: true,
+        isSelectedTest: true,
+        statusText: "Uji customer terpilih " + customer.code + " dimulai (1/1). Menunggu Google Form siap…",
+        startedAt: Date.now()
+      };
+      await saveRun(run);
+      try {
+        const tab = await chrome.tabs.create({ url: targetUrl.href, active: true });
+        run.formTabId = tab.id;
+        run.statusText = "Google Form customer terpilih " + customer.code + " dibuka. Menunggu halaman siap…";
+        await saveRun(run);
+        return { ok: true, formTabId: tab.id, code: String(customer.code), preservedPausedQueue: shouldBackup };
+      } catch (error) {
+        run.active = false;
+        run.statusText = "Gagal membuka Google Form customer terpilih: " + (error.message || String(error));
+        await saveRun(run);
+        if (shouldBackup) {
+          await saveRun(existing);
+          await chrome.storage.local.remove("testBackup");
+        }
+        return { ok: false, error: run.statusText };
+      }
+    }
+
     if (message.type === "START_AUTOMATION") {
       const queue = Array.isArray(message.queue) ? message.queue.filter(c => c && c.link && c.code) : [];
       if (!queue.length) return { ok: false, error: "Antrean customer kosong." };
@@ -371,6 +432,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       run.index += 1;
       if (run.index >= run.queue.length) {
         run.active = false;
+        if (run.isSelectedTest) {
+          const backupData = await chrome.storage.local.get("testBackup");
+          if (backupData.testBackup) {
+            const backup = backupData.testBackup;
+            const waiting = backup.queue && backup.queue[backup.index];
+            backup.active = false;
+            backup.statusText = "Uji customer " + current.code + " selesai. Antrean sebelumnya dipulihkan dan dijeda" +
+              (waiting ? " pada customer " + waiting.code : "") + ".";
+            await saveRun(backup);
+            await chrome.storage.local.remove("testBackup");
+            chrome.tabs.sendMessage(run.formTabId, { type: "RUN_FINISHED" }).catch(() => {});
+            return { ok: true, finished: true, restoredPreviousQueue: true };
+          }
+        }
         run.statusText = "Selesai! Semua " + run.queue.length + " customer dalam antrean sudah terkirim.";
         await saveRun(run);
         chrome.tabs.sendMessage(run.formTabId, { type: "RUN_FINISHED" }).catch(() => {});
