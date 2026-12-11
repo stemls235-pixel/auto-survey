@@ -88,6 +88,7 @@ async function refreshView() {
   const hasActiveRun = !!(run && run.active);
   $("startBtn").disabled = !workspace || !workspace.customers.length || !workspace.photoCount || hasActiveRun || hasPausedCustomer;
   $("testBtn").disabled = !workspace || !workspace.matchedCodes || !workspace.matchedCodes.length || hasActiveRun || hasPausedCustomer;
+  $("restartBtn").disabled = !hasPausedCustomer || hasActiveRun;
   $("resumeBtn").disabled = !hasPausedCustomer;
   $("pauseBtn").disabled = !hasActiveRun;
   $("startBtn").textContent = confirmAllPending ? "TEKAN LAGI UNTUK MULAI SEMUA" : "MULAI SEMUA CUSTOMER";
@@ -184,6 +185,18 @@ $("startBtn").addEventListener("click", () => {
     return;
   }
   launchQueue(queue, "semua customer");
+});
+
+$("restartBtn").addEventListener("click", async () => {
+  setStatus("Menyiapkan Google Form baru untuk mengulang customer saat ini dari halaman pertama…", "good");
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "RESTART_CURRENT_AUTOMATION" });
+    if (!result || !result.ok) throw new Error(result && result.error ? result.error : "Tidak dapat membuka ulang customer saat ini.");
+    setStatus("Customer " + result.code + " dibuka ulang dari halaman pertama. Antrean berikutnya tetap dipertahankan (" + result.total + " customer tersisa).", "good");
+    await refreshView();
+  } catch (error) {
+    setStatus(error.message || String(error), "error");
+  }
 });
 
 $("resumeBtn").addEventListener("click", async () => {
